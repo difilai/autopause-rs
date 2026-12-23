@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WW: i32 = 360;
 const WH: i32 = 580;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const APP_REPO_URL: &str = "https://github.com/difilay/autopause-rs";
+const APP_REPO_URL: &str = "https://github.com/difilai/autopause-rs";
 const ROW_H: i32 = 20;
 const ROWS_VISIBLE: usize = 6;
 const LIST_TOP: i32 = 228;
