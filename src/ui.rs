@@ -33,7 +33,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_REPO_URL: &str = "https://github.com/difilay/autopause-rs";
 const ROW_H: i32 = 18;
 const ROWS_VISIBLE: usize = 6;
-const LIST_TOP: i32 = 222;
+const LIST_TOP: i32 = 122;
 
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_SHOW: u32 = WM_APP + 2;
@@ -54,6 +54,7 @@ const INPUT: COLORREF = COLORREF(0x252020);
 const BORDER: COLORREF = COLORREF(0x33302c);
 const FG: COLORREF = COLORREF(0xf1ecec);
 const MUTED: COLORREF = COLORREF(0x8f8585);
+const SOFT: COLORREF = COLORREF(0xbebec8);
 const ACCENT: COLORREF = COLORREF(0x2d2dff);
 const WHITE: COLORREF = COLORREF(0xffffff);
 const GREEN: COLORREF = COLORREF(0x84dc3d);
@@ -88,19 +89,31 @@ fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
 }
 
 const RECT_CONNECT: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
-const RECT_CHECK: RECT = RECT { left: 170, top: 10, right: 236, bottom: 36 };
-const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
-const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
-const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
-const RECT_AUTOSTART: RECT = RECT { left: 10, top: 236, right: 310, bottom: 264 };
-const RECT_LIST: RECT = RECT { left: 20, top: 222, right: 330, bottom: 342 };
-const RECT_EDIT_POLL: RECT = RECT { left: 304, top: 112, right: 346, bottom: 134 };
-const RECT_EDIT_PAUSE: RECT = RECT { left: 304, top: 144, right: 346, bottom: 166 };
-const RECT_EDIT_RESUME: RECT = RECT { left: 304, top: 176, right: 346, bottom: 198 };
+const RECT_METHOD: RECT = RECT { left: 56, top: 404, right: 306, bottom: 432 };
+const RECT_ENABLED: RECT = RECT { left: 10, top: 62, right: 160, bottom: 92 };
+const RECT_AUTOSTART: RECT = RECT { left: 10, top: 370, right: 310, bottom: 398 };
+const RECT_LIST: RECT = RECT { left: 20, top: LIST_TOP, right: 330, bottom: LIST_TOP + 120 };
+const RECT_EDIT_POLL: RECT = RECT { left: 304, top: 268, right: 346, bottom: 290 };
+const RECT_EDIT_PAUSE: RECT = RECT { left: 304, top: 314, right: 346, bottom: 336 };
+const RECT_EDIT_RESUME: RECT = RECT { left: 304, top: 340, right: 346, bottom: 362 };
 const RECT_SETTINGS: RECT = RECT { left: 118, top: 10, right: 148, bottom: 36 };
 const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
-const RECT_PLAYER_PAGE: RECT = RECT { left: 206, top: 456, right: 340, bottom: 486 };
-const RECT_APP_LINK: RECT = RECT { left: 14, top: 404, right: 234, bottom: 434 };
+const RECT_APP_LINK: RECT = RECT { left: 14, top: 478, right: 234, bottom: 508 };
+const RECT_CONNECT_SET: RECT = RECT { left: 14, top: 440, right: 174, bottom: 472 };
+const RECT_CHECK_SET: RECT = RECT { left: 180, top: 440, right: 332, bottom: 472 };
+
+const CARD_TOP: i32 = 112;
+const CARD_HEIGHT: i32 = 68;
+const CARD_PITCH: i32 = 72;
+const PLAYER_KEYS: [&str; 4] = ["ytmd", "pear", "metrolist", "ytmrs"];
+
+fn card_rect(index: usize) -> RECT {
+    rc(14, CARD_TOP + index as i32 * CARD_PITCH, 332, CARD_HEIGHT)
+}
+
+fn card_link_rect(index: usize) -> RECT {
+    rc(282, CARD_TOP + index as i32 * CARD_PITCH + 4, 54, 20)
+}
 
 const DT_FLAGS: u32 = 0x0000; // DT_LEFT
 const DT_NOPREFIX: u32 = 0x0800;
@@ -113,6 +126,7 @@ const DT_RIGHT: u32 = 0x0002;
 
 struct Fonts {
     title: HFONT,
+    bold: HFONT,
     normal: HFONT,
     small: HFONT,
     small_bold: HFONT,
@@ -258,6 +272,31 @@ unsafe fn check_mark(hdc: HDC, box_rect: &RECT) {
     let _ = DeleteObject(HGDIOBJ(pen.0));
 }
 
+unsafe fn radio_circle(hdc: HDC, rect: &RECT, selected: bool, bg: COLORREF) {
+    let pen = CreatePen(PS_SOLID, 2, if selected { ACCENT } else { MUTED });
+    let brush = CreateSolidBrush(if selected { ACCENT } else { bg });
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Ellipse(hdc, rect.left, rect.top, rect.right, rect.bottom);
+    if selected {
+        let dot_brush = CreateSolidBrush(WHITE);
+        let dot_pen = CreatePen(PS_SOLID, 1, WHITE);
+        let old_db = SelectObject(hdc, HGDIOBJ(dot_brush.0));
+        let old_dp = SelectObject(hdc, HGDIOBJ(dot_pen.0));
+        let cx = (rect.left + rect.right) / 2;
+        let cy = (rect.top + rect.bottom) / 2;
+        let _ = Ellipse(hdc, cx - 3, cy - 3, cx + 3, cy + 3);
+        SelectObject(hdc, old_db);
+        SelectObject(hdc, old_dp);
+        let _ = DeleteObject(HGDIOBJ(dot_brush.0));
+        let _ = DeleteObject(HGDIOBJ(dot_pen.0));
+    }
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
 unsafe fn checkbox(
     hdc: HDC,
     box_rect: RECT,
@@ -321,7 +360,6 @@ fn method_label(cfg: &Config) -> &'static str {
 enum Hit {
     Connect,
     Check,
-    Player,
     Method,
     Enabled,
     Autostart,
@@ -329,8 +367,9 @@ enum Hit {
     MenuItem(usize),
     Settings,
     Back,
-    PlayerPage,
-    AppPage,
+    AppLink,
+    PlayerSelect(usize),
+    PlayerLink(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -343,25 +382,25 @@ enum Page {
 fn player_info(key: &str) -> (&'static str, &'static str, bool, &'static str) {
     match key {
         "ytmd" => (
-            "Максимум возможностей: плагины, темы, горячие клавиши, Discord, Last.fm и Companion Server для сторонних приложений.",
+            "Максимум возможностей: плагины, темы, Discord, Last.fm и Companion Server.",
             "Только для ПК",
             false,
             "https://github.com/ytmdesktop/ytmdesktop",
         ),
         "pear" => (
-            "Богатые встроенные плагины: SponsorBlock, эквалайзер, скачивание треков, синхронизированные тексты и много тем.",
+            "Куча встроенных плагинов: SponsorBlock, эквалайзер, скачивание и тексты.",
             "Только для ПК",
             false,
             "https://github.com/pear-devs/pear-desktop",
         ),
         "metrolist" => (
-            "Красивый клиент в стиле Material Design без рекламы: один и тот же плеер на компьютере и телефоне.",
+            "Material Design без рекламы; один плеер на ПК и телефоне.",
             "Есть на телефоне (Android и iOS)",
             true,
             "https://github.com/MetrolistGroup/Metrolist",
         ),
         _ => (
-            "Написан на Rust, без Electron: самый лёгкий — в разы меньше памяти и энергии, чем у браузерных клиентов. Сейчас называется Aeri.",
+            "На Rust, без Electron: самый лёгкий по памяти и энергии.",
             "Только для ПК",
             false,
             "https://github.com/grapedjuice/ytm-rs",
@@ -447,24 +486,15 @@ unsafe fn gear_icon(hdc: HDC, rect: &RECT, bg: COLORREF, color: COLORREF) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuKind {
-    Player,
     Method,
 }
 
-fn menu_items(kind: MenuKind) -> &'static [(&'static str, &'static str)] {
-    match kind {
-        MenuKind::Player => &[
-            ("ytmd", "YouTube Music Desktop"),
-            ("pear", "Pear Desktop"),
-            ("metrolist", "Metrolist Desktop"),
-            ("ytmrs", "ytm-rs"),
-        ],
-        MenuKind::Method => &[
-            ("auto", "Авто"),
-            ("pause", "Пауза (медиа Windows)"),
-            ("mute", "Приглушение звука"),
-        ],
-    }
+fn menu_items(_kind: MenuKind) -> &'static [(&'static str, &'static str)] {
+    &[
+        ("auto", "Авто"),
+        ("pause", "Пауза (медиа Windows)"),
+        ("mute", "Приглушение звука"),
+    ]
 }
 
 const MENU_W: i32 = 220;
@@ -472,10 +502,7 @@ const MENU_ITEM_H: i32 = 26;
 const MENU_PAD: i32 = 4;
 
 fn menu_rect(kind: MenuKind) -> RECT {
-    let (left, top) = match kind {
-        MenuKind::Player => (RECT_PLAYER.left, RECT_PLAYER.bottom + 2),
-        MenuKind::Method => (RECT_METHOD.left, RECT_METHOD.bottom + 2),
-    };
+    let (left, top) = (RECT_METHOD.left, RECT_METHOD.bottom + 2);
     let height = MENU_PAD * 2 + MENU_ITEM_H * menu_items(kind).len() as i32;
     rc(left, top, MENU_W, height)
 }
@@ -521,6 +548,7 @@ impl Ui {
             hwnd: HWND(std::ptr::null_mut()),
             fonts: Fonts {
                 title: make_font(-16, 700),
+                bold: make_font(-13, 700),
                 normal: make_font(-12, 400),
                 small: make_font(-11, 400),
                 small_bold: make_font(-11, 700),
@@ -548,8 +576,8 @@ impl Ui {
         let instance = HINSTANCE(module.0);
         for i in 0..3 {
             let text = wz(&fmt_num(values[i]));
-            // поля живут на странице «Настройки» и по умолчанию скрыты
-            let style = WINDOW_STYLE(WS_CHILD.0 | 0x0080 | 0x0002);
+            // поля задержек живут на главном экране; на странице плеера скрываются
+            let style = WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | 0x0080 | 0x0002);
             if let Ok(edit) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
@@ -625,23 +653,16 @@ impl Ui {
         fill(hdc, &rc(14, 14, 3, 18), ACCENT);
         text(hdc, "AutoPause", &rc(24, 6, 150, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         if self.page == Page::Main {
-            let connect_bg = if is_press(Hit::Connect) {
-                ACCENT_PRESSED
-            } else if is_hover(Hit::Connect) {
-                ACCENT_HOVER
-            } else {
-                ACCENT
-            };
-            button(hdc, &RECT_CONNECT, "Подключить", connect_bg, WHITE, self.fonts.normal);
-            let check_bg = if is_press(Hit::Check) {
-                PRESSED_BG
-            } else if is_hover(Hit::Check) {
-                HOVER
-            } else {
-                INPUT
-            };
-            button(hdc, &RECT_CHECK, "Связь", check_bg, FG, self.fonts.normal);
-            // маленькая кнопка настроек (шестерёнка)
+            if !connected {
+                let connect_bg = if is_press(Hit::Connect) {
+                    ACCENT_PRESSED
+                } else if is_hover(Hit::Connect) {
+                    ACCENT_HOVER
+                } else {
+                    ACCENT
+                };
+                button(hdc, &RECT_CONNECT, "Подключить", connect_bg, WHITE, self.fonts.normal);
+            }
             let gear_hot = is_hover(Hit::Settings) || is_press(Hit::Settings);
             let gear_bg = if is_press(Hit::Settings) {
                 PRESSED_BG
@@ -684,212 +705,140 @@ impl Ui {
         );
 
         if self.page == Page::Main {
-        // ----- плеер -----
-        text(hdc, "Плеер", &rc(14, 66, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        dropdown(
-            hdc,
-            &RECT_PLAYER,
-            player.label(),
-            self.fonts.normal,
-            is_hover(Hit::Player),
-            is_press(Hit::Player),
-            self.menu == Some(MenuKind::Player),
-        );
-        checkbox(
-            hdc,
-            rc(258, 70, 14, 14),
-            self.cfg.enabled,
-            &rc(276, 66, 70, 26),
-            "Слежение",
-            &self.fonts,
-            is_hover(Hit::Enabled),
-            is_press(Hit::Enabled),
-        );
-
-        if self.cfg.player == "metrolist" || self.cfg.player == "ytmrs" {
-            text(hdc, "Метод", &rc(14, 100, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            dropdown(
+            // ----- слежение -----
+            checkbox(
                 hdc,
-                &RECT_METHOD,
-                method_label(&self.cfg),
-                self.fonts.normal,
-                is_hover(Hit::Method),
-                is_press(Hit::Method),
-                self.menu == Some(MenuKind::Method),
+                rc(14, 68, 14, 14),
+                self.cfg.enabled,
+                &rc(32, 64, 150, 26),
+                "Слежение",
+                &self.fonts,
+                is_hover(Hit::Enabled),
+                is_press(Hit::Enabled),
             );
-        }
 
-        if !connected {
-            text(
-                hdc,
-                player.hint(),
-                &rc(14, 134, 332, 56),
-                MUTED,
-                self.fonts.small,
-                DT_WORDBREAK | DT_NOPREFIX,
-            );
-        }
+            // ----- программы -----
+            text(hdc, "ПРОГРАММЫ", &rc(14, 96, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            fill(hdc, &rc(14, 114, 332, 130), CARD);
+            frame_rect(hdc, &rc(14, 114, 332, 130), BORDER);
 
-        // ----- программы -----
-        text(hdc, "ПРОГРАММЫ", &rc(14, 196, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        fill(hdc, &rc(14, 214, 332, 130), CARD);
-        frame_rect(hdc, &rc(14, 214, 332, 130), BORDER);
-
-        let total = self.programs.len();
-        let names: Vec<&String> = self.programs.iter().skip(self.scroll).take(ROWS_VISIBLE).collect();
-        for (i, name) in names.iter().enumerate() {
-            let y = LIST_TOP + i as i32 * ROW_H;
-            let index = self.scroll + i;
-            let row_hover = is_hover(Hit::Row(index));
-            let row_press = is_press(Hit::Row(index));
-            if row_hover || row_press {
-                fill(hdc, &rc(17, y, 310, ROW_H), if row_press { PRESSED_BG } else { HOVER });
-            }
-            let checked = self.cfg.monitored.iter().any(|m| m == *name);
-            let box_rect = rc(20, y + 3, 12, 12);
-            let (bg, border) = if checked {
-                if row_press {
-                    (ACCENT_PRESSED, ACCENT_PRESSED)
-                } else if row_hover {
-                    (ACCENT_HOVER, ACCENT_HOVER)
-                } else {
-                    (ACCENT, ACCENT)
+            let total = self.programs.len();
+            let names: Vec<&String> = self.programs.iter().skip(self.scroll).take(ROWS_VISIBLE).collect();
+            for (i, name) in names.iter().enumerate() {
+                let y = LIST_TOP + i as i32 * ROW_H;
+                let index = self.scroll + i;
+                let row_hover = is_hover(Hit::Row(index));
+                let row_press = is_press(Hit::Row(index));
+                if row_hover || row_press {
+                    fill(hdc, &rc(17, y, 310, ROW_H), if row_press { PRESSED_BG } else { HOVER });
                 }
-            } else if row_press {
-                (PRESSED_BG, MUTED)
-            } else if row_hover {
-                (HOVER, MUTED)
-            } else {
-                (INPUT, BORDER)
-            };
-            fill(hdc, &box_rect, bg);
-            frame_rect(hdc, &box_rect, border);
-            if checked {
-                check_mark(hdc, &box_rect);
-            }
-            text(
-                hdc,
-                name,
-                &rc(38, y, 232, 18),
-                FG,
-                self.fonts.normal,
-                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
-            let peak = self.peaks.get(*name).copied().unwrap_or(0.0);
-            if peak > THRESHOLD {
+                let checked = self.cfg.monitored.iter().any(|m| m == *name);
+                let box_rect = rc(20, y + 3, 12, 12);
+                let (bg, border) = if checked {
+                    if row_press {
+                        (ACCENT_PRESSED, ACCENT_PRESSED)
+                    } else if row_hover {
+                        (ACCENT_HOVER, ACCENT_HOVER)
+                    } else {
+                        (ACCENT, ACCENT)
+                    }
+                } else if row_press {
+                    (PRESSED_BG, MUTED)
+                } else if row_hover {
+                    (HOVER, MUTED)
+                } else {
+                    (INPUT, BORDER)
+                };
+                fill(hdc, &box_rect, bg);
+                frame_rect(hdc, &box_rect, border);
+                if checked {
+                    check_mark(hdc, &box_rect);
+                }
                 text(
                     hdc,
-                    "● звук",
-                    &rc(272, y, 54, 18),
-                    GREEN,
-                    self.fonts.small_bold,
-                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    name,
+                    &rc(38, y, 232, 18),
+                    FG,
+                    self.fonts.normal,
+                    DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
+                let peak = self.peaks.get(*name).copied().unwrap_or(0.0);
+                if peak > THRESHOLD {
+                    text(
+                        hdc,
+                        "● звук",
+                        &rc(272, y, 54, 18),
+                        GREEN,
+                        self.fonts.small_bold,
+                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
+                }
             }
-        }
-        if total > ROWS_VISIBLE {
-            fill(hdc, &rc(330, LIST_TOP, 4, 116), INPUT);
-            let track = 116.0f64;
-            let thumb = (track * ROWS_VISIBLE as f64 / total as f64).max(18.0);
-            let max_scroll = total - ROWS_VISIBLE;
-            let pos = if max_scroll > 0 {
-                (track - thumb) * (self.scroll as f64 / max_scroll as f64)
-            } else {
-                0.0
-            };
-            fill(hdc, &rc(330, LIST_TOP + pos as i32, 4, thumb as i32), MUTED);
-        }
-        text(
-            hdc,
-            "Программа появляется в списке после первого звука в ней.",
-            &rc(14, 346, 332, 14),
-            MUTED,
-            self.fonts.small,
-            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
-
-        // ----- описание плеера -----
-        let (desc, phone_note, phone_ok, _url) = player_info(&self.cfg.player);
-        text(hdc, "О ПЛЕЕРЕ", &rc(14, 368, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        let card = rc(14, 386, 332, 116);
-        fill(hdc, &card, CARD);
-        frame_rect(hdc, &card, BORDER);
-        text(
-            hdc,
-            desc,
-            &rc(24, 394, 312, 58),
-            FG,
-            self.fonts.normal,
-            DT_WORDBREAK | DT_NOPREFIX,
-        );
-        text(
-            hdc,
-            phone_note,
-            &rc(24, 456, 170, 40),
-            if phone_ok { GREEN } else { MUTED },
-            if phone_ok { self.fonts.small_bold } else { self.fonts.small },
-            DT_WORDBREAK | DT_NOPREFIX,
-        );
-        let page_bg = if is_press(Hit::PlayerPage) {
-            PRESSED_BG
-        } else if is_hover(Hit::PlayerPage) {
-            HOVER
-        } else {
-            INPUT
-        };
-        button(
-            hdc,
-            &RECT_PLAYER_PAGE,
-            "Открыть на GitHub",
-            page_bg,
-            if is_hover(Hit::PlayerPage) { WHITE } else { FG },
-            self.fonts.normal,
-        );
-        } else {
-            // ----- страница «Настройки» -----
-            fill(hdc, &rc(14, 78, 3, 18), ACCENT);
-            text(hdc, "Настройки", &rc(24, 70, 220, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Проверять каждые, сек", &rc(14, 112, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Пауза через, сек", &rc(14, 144, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Продолжить через, сек", &rc(14, 176, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if total > ROWS_VISIBLE {
+                fill(hdc, &rc(330, LIST_TOP, 4, 116), INPUT);
+                let track = 116.0f64;
+                let thumb = (track * ROWS_VISIBLE as f64 / total as f64).max(18.0);
+                let max_scroll = total - ROWS_VISIBLE;
+                let pos = if max_scroll > 0 {
+                    (track - thumb) * (self.scroll as f64 / max_scroll as f64)
+                } else {
+                    0.0
+                };
+                fill(hdc, &rc(330, LIST_TOP + pos as i32, 4, thumb as i32), MUTED);
+            }
             text(
                 hdc,
-                "Чем реже проверка, тем меньше нагрузка.",
-                &rc(14, 206, 332, 14),
+                "Программа появляется в списке после первого звука в ней.",
+                &rc(14, 246, 332, 14),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
+
+            // ----- задержки и автозапуск -----
+            text(hdc, "Проверять каждые, сек", &rc(14, 268, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(
+                hdc,
+                "Чем реже проверка, тем меньше нагрузка.",
+                &rc(14, 292, 332, 14),
+                MUTED,
+                self.fonts.small,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            text(hdc, "Пауза через, сек", &rc(14, 314, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "Продолжить через, сек", &rc(14, 340, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             checkbox(
                 hdc,
-                rc(14, 240, 14, 14),
+                rc(14, 374, 14, 14),
                 self.cfg.autostart,
-                &rc(32, 236, 280, 24),
+                &rc(32, 370, 280, 24),
                 "Запускать вместе с Windows",
                 &self.fonts,
                 is_hover(Hit::Autostart),
                 is_press(Hit::Autostart),
             );
-            text(hdc, "О ПРОГРАММЕ", &rc(14, 292, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            // ----- о программе -----
+            text(hdc, "О ПРОГРАММЕ", &rc(14, 406, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             text(
                 hdc,
-                "AutoPause — автопауза музыки, когда звук идёт из других программ. Лёгкая замена Python-версии на Rust.",
-                &rc(14, 314, 332, 46),
-                MUTED,
+                "AutoPause — автопауза музыки, когда звук идёт из других программ.",
+                &rc(14, 422, 332, 32),
+                SOFT,
                 self.fonts.small,
                 DT_WORDBREAK | DT_NOPREFIX,
             );
             text(
                 hdc,
                 &format!("Версия {}", APP_VERSION),
-                &rc(14, 366, 200, 16),
+                &rc(14, 456, 200, 16),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
-            let app_bg = if is_press(Hit::AppPage) {
+            let app_bg = if is_press(Hit::AppLink) {
                 PRESSED_BG
-            } else if is_hover(Hit::AppPage) {
+            } else if is_hover(Hit::AppLink) {
                 HOVER
             } else {
                 INPUT
@@ -899,34 +848,136 @@ impl Ui {
                 &RECT_APP_LINK,
                 "Страница проекта на GitHub",
                 app_bg,
-                if is_hover(Hit::AppPage) { WHITE } else { FG },
+                if is_hover(Hit::AppLink) { WHITE } else { FG },
                 self.fonts.normal,
             );
-        }
 
-        text(
-            hdc,
-            &self.status,
-            &rc(14, 508, 332, 28),
-            MUTED,
-            self.fonts.small,
-            DT_WORDBREAK | DT_NOPREFIX,
-        );
+            text(
+                hdc,
+                &self.status,
+                &rc(14, 512, 332, 28),
+                MUTED,
+                self.fonts.small,
+                DT_WORDBREAK | DT_NOPREFIX,
+            );
+        } else {
+            // ----- страница «Плеер» -----
+            fill(hdc, &rc(14, 78, 3, 18), ACCENT);
+            text(hdc, "Плеер", &rc(24, 70, 220, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            for (i, key) in PLAYER_KEYS.iter().enumerate() {
+                let card = card_rect(i);
+                let selected = self.cfg.player == *key;
+                let card_hover = is_hover(Hit::PlayerSelect(i));
+                let card_press = is_press(Hit::PlayerSelect(i));
+                let bg = if card_press {
+                    PRESSED_BG
+                } else if card_hover {
+                    HOVER
+                } else {
+                    CARD
+                };
+                fill(hdc, &card, bg);
+                frame_rect(hdc, &card, if selected { ACCENT } else { BORDER });
+                let radio_rect = rc(24, card.top + 10, 14, 14);
+                radio_circle(hdc, &radio_rect, selected, bg);
+                let name = match *key {
+                    "ytmd" => "YouTube Music Desktop",
+                    "pear" => "Pear Desktop",
+                    "metrolist" => "Metrolist Desktop",
+                    _ => "ytm-rs (Aeri)",
+                };
+                let (desc, phone, phone_ok, _) = player_info(key);
+                text(
+                    hdc,
+                    name,
+                    &rc(46, card.top + 5, 232, 18),
+                    if selected { WHITE } else { FG },
+                    self.fonts.bold,
+                    DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+                text(
+                    hdc,
+                    desc,
+                    &rc(46, card.top + 25, 288, 26),
+                    SOFT,
+                    self.fonts.small,
+                    DT_WORDBREAK | DT_NOPREFIX,
+                );
+                text(
+                    hdc,
+                    phone,
+                    &rc(46, card.top + 51, 288, 14),
+                    if phone_ok { GREEN } else { MUTED },
+                    if phone_ok { self.fonts.small_bold } else { self.fonts.small },
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                let link = card_link_rect(i);
+                let link_bg = if is_press(Hit::PlayerLink(i)) {
+                    PRESSED_BG
+                } else if is_hover(Hit::PlayerLink(i)) {
+                    HOVER
+                } else {
+                    INPUT
+                };
+                button(
+                    hdc,
+                    &link,
+                    "GitHub",
+                    link_bg,
+                    if is_hover(Hit::PlayerLink(i)) { WHITE } else { FG },
+                    self.fonts.small_bold,
+                );
+            }
+
+            let smtc = self.cfg.player == "metrolist" || self.cfg.player == "ytmrs";
+            if smtc {
+                text(hdc, "Метод", &rc(14, 404, 40, 28), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                dropdown(
+                    hdc,
+                    &RECT_METHOD,
+                    method_label(&self.cfg),
+                    self.fonts.normal,
+                    is_hover(Hit::Method),
+                    is_press(Hit::Method),
+                    self.menu == Some(MenuKind::Method),
+                );
+            }
+            let connect_bg = if is_press(Hit::Connect) {
+                ACCENT_PRESSED
+            } else if is_hover(Hit::Connect) {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(hdc, &RECT_CONNECT_SET, "Подключить", connect_bg, WHITE, self.fonts.normal);
+            let check_bg = if is_press(Hit::Check) {
+                PRESSED_BG
+            } else if is_hover(Hit::Check) {
+                HOVER
+            } else {
+                INPUT
+            };
+            button(hdc, &RECT_CHECK_SET, "Проверить связь", check_bg, FG, self.fonts.normal);
+
+            // подсказка по подключению или сообщение статуса
+            let area = rc(14, 480, 332, 56);
+            if self.status.is_empty() {
+                text(hdc, player.hint(), &area, MUTED, self.fonts.small, DT_WORDBREAK | DT_NOPREFIX);
+            } else {
+                text(hdc, &self.status, &area, MUTED, self.fonts.small, DT_WORDBREAK | DT_NOPREFIX);
+            }
+        }
 
         // ----- выпадающее меню поверх всего -----
         if let Some(kind) = self.menu {
             let menu = menu_rect(kind);
             fill(hdc, &menu, MENU_BG);
             frame_rect(hdc, &menu, MENU_BORDER);
-            let current = match kind {
-                MenuKind::Player => self.cfg.player.clone(),
-                MenuKind::Method => {
-                    if self.cfg.player == "metrolist" {
-                        self.cfg.players.metrolist.method.clone()
-                    } else {
-                        self.cfg.players.ytmrs.method.clone()
-                    }
-                }
+            let current = if self.cfg.player == "metrolist" {
+                self.cfg.players.metrolist.method.clone()
+            } else {
+                self.cfg.players.ytmrs.method.clone()
             };
             for (i, (key, label)) in menu_items(kind).iter().enumerate() {
                 let item = menu_item_rect(kind, i);
@@ -983,36 +1034,41 @@ impl Ui {
             if self.hit(&RECT_BACK, x, y) {
                 return Some(Hit::Back);
             }
-            if self.hit(&RECT_AUTOSTART, x, y) {
-                return Some(Hit::Autostart);
+            if self.hit(&RECT_CONNECT_SET, x, y) {
+                return Some(Hit::Connect);
             }
-            if self.hit(&RECT_APP_LINK, x, y) {
-                return Some(Hit::AppPage);
+            if self.hit(&RECT_CHECK_SET, x, y) {
+                return Some(Hit::Check);
+            }
+            let smtc = self.cfg.player == "metrolist" || self.cfg.player == "ytmrs";
+            if smtc && self.hit(&RECT_METHOD, x, y) {
+                return Some(Hit::Method);
+            }
+            for i in 0..PLAYER_KEYS.len() {
+                if self.hit(&card_link_rect(i), x, y) {
+                    return Some(Hit::PlayerLink(i));
+                }
+                if self.hit(&card_rect(i), x, y) {
+                    return Some(Hit::PlayerSelect(i));
+                }
             }
             return None;
         }
         if self.hit(&RECT_SETTINGS, x, y) {
             return Some(Hit::Settings);
         }
-        if self.hit(&RECT_CONNECT, x, y) {
+        let connected = Player::new(&self.cfg).connected();
+        if !connected && self.hit(&RECT_CONNECT, x, y) {
             return Some(Hit::Connect);
-        }
-        if self.hit(&RECT_CHECK, x, y) {
-            return Some(Hit::Check);
-        }
-        if self.hit(&RECT_PLAYER, x, y) {
-            return Some(Hit::Player);
-        }
-        if (self.cfg.player == "metrolist" || self.cfg.player == "ytmrs")
-            && self.hit(&RECT_METHOD, x, y)
-        {
-            return Some(Hit::Method);
         }
         if self.hit(&RECT_ENABLED, x, y) {
             return Some(Hit::Enabled);
         }
         if self.hit(&RECT_AUTOSTART, x, y) {
             return Some(Hit::Autostart);
+        }
+        if self.hit(&RECT_APP_LINK, x, y) {
+            return Some(Hit::AppLink);
         }
         if self.hit(&RECT_LIST, x, y) {
             let row = ((y - LIST_TOP) / ROW_H) as usize;
@@ -1021,9 +1077,6 @@ impl Ui {
                 return Some(Hit::Row(index));
             }
         }
-        if self.hit(&RECT_PLAYER_PAGE, x, y) {
-            return Some(Hit::PlayerPage);
-        }
         None
     }
 
@@ -1031,34 +1084,29 @@ impl Ui {
         if self.page == page {
             return;
         }
-        if self.page == Page::Settings {
-            for i in 0..3 {
-                let edit = self.edits[i];
-                if !edit.0.is_null() {
-                    self.on_edit_commit(edit);
-                }
-            }
-            for i in 0..3 {
-                let edit = self.edits[i];
-                if !edit.0.is_null() {
-                    let _ = ShowWindow(edit, SW_HIDE);
-                }
+        // сохраняем введённые значения при уходе с любой страницы
+        for i in 0..3 {
+            let edit = self.edits[i];
+            if !edit.0.is_null() {
+                self.on_edit_commit(edit);
             }
         }
         self.page = page;
-        if page == Page::Settings {
-            let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
-            let rects = [RECT_EDIT_POLL, RECT_EDIT_PAUSE, RECT_EDIT_RESUME];
-            for i in 0..3 {
-                let edit = self.edits[i];
-                if edit.0.is_null() {
-                    continue;
-                }
+        let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
+        let rects = [RECT_EDIT_POLL, RECT_EDIT_PAUSE, RECT_EDIT_RESUME];
+        for i in 0..3 {
+            let edit = self.edits[i];
+            if edit.0.is_null() {
+                continue;
+            }
+            if page == Page::Main {
                 let text = wz(&fmt_num(values[i]));
                 let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
                 let r = rects[i];
                 let _ = MoveWindow(edit, r.left, r.top, r.right - r.left, r.bottom - r.top, true);
                 let _ = ShowWindow(edit, SW_SHOW);
+            } else {
+                let _ = ShowWindow(edit, SW_HIDE);
             }
         }
         self.hover = None;
@@ -1140,7 +1188,6 @@ impl Ui {
         match hit {
             Hit::Connect => self.start_connect(),
             Hit::Check => self.start_check(),
-            Hit::Player => self.open_menu(MenuKind::Player),
             Hit::Method => self.open_menu(MenuKind::Method),
             Hit::Enabled => {
                 let mut cfg = self.shared.config.lock().unwrap();
@@ -1169,11 +1216,24 @@ impl Ui {
             }
             Hit::Settings => self.set_page(Page::Settings),
             Hit::Back => self.set_page(Page::Main),
-            Hit::PlayerPage => {
-                let (_, _, _, url) = player_info(&self.cfg.player);
-                open_url(self.hwnd, url);
+            Hit::AppLink => open_url(self.hwnd, APP_REPO_URL),
+            Hit::PlayerSelect(index) => {
+                if let Some(key) = PLAYER_KEYS.get(index) {
+                    let mut cfg = self.shared.config.lock().unwrap();
+                    if cfg.player != *key {
+                        cfg.player = (*key).to_string();
+                        self.shared.status.lock().unwrap().clear();
+                        let _ = config::save(&cfg);
+                        self.cfg = cfg.clone();
+                    }
+                }
             }
-            Hit::AppPage => open_url(self.hwnd, APP_REPO_URL),
+            Hit::PlayerLink(index) => {
+                if let Some(key) = PLAYER_KEYS.get(index) {
+                    let (_, _, _, url) = player_info(key);
+                    open_url(self.hwnd, url);
+                }
+            }
             Hit::MenuItem(_) => {}
         }
     }
@@ -1206,18 +1266,10 @@ impl Ui {
             return;
         };
         let mut cfg = self.shared.config.lock().unwrap();
-        match kind {
-            MenuKind::Player => {
-                cfg.player = key.to_string();
-                self.shared.status.lock().unwrap().clear();
-            }
-            MenuKind::Method => {
-                if cfg.player == "metrolist" {
-                    cfg.players.metrolist.method = key.to_string();
-                } else {
-                    cfg.players.ytmrs.method = key.to_string();
-                }
-            }
+        if cfg.player == "metrolist" {
+            cfg.players.metrolist.method = key.to_string();
+        } else {
+            cfg.players.ytmrs.method = key.to_string();
         }
         let _ = config::save(&cfg);
         self.cfg = cfg.clone();
@@ -1229,6 +1281,9 @@ impl Ui {
     }
 
     unsafe fn on_wheel(&mut self, wparam: WPARAM, lparam: LPARAM) {
+        if self.page != Page::Main {
+            return;
+        }
         let total = self.programs.len();
         if total <= ROWS_VISIBLE {
             return;
@@ -1323,6 +1378,7 @@ impl Drop for Ui {
     fn drop(&mut self) {
         unsafe {
             let _ = DeleteObject(HGDIOBJ(self.fonts.title.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.bold.0));
             let _ = DeleteObject(HGDIOBJ(self.fonts.normal.0));
             let _ = DeleteObject(HGDIOBJ(self.fonts.small.0));
             let _ = DeleteObject(HGDIOBJ(self.fonts.small_bold.0));
