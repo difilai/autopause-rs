@@ -88,19 +88,43 @@ fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
     }
 }
 
-const RECT_CONNECT: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
-const RECT_CHECK: RECT = RECT { left: 170, top: 10, right: 236, bottom: 36 };
+const RECT_CONNECT: RECT = RECT { left: 190, top: 10, right: 294, bottom: 36 };
+const RECT_CHECK: RECT = RECT { left: 120, top: 10, right: 186, bottom: 36 };
 const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
 const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
 const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
 const RECT_AUTOSTART: RECT = RECT { left: 10, top: 476, right: 310, bottom: 504 };
 const RECT_LIST: RECT = RECT { left: 20, top: LIST_TOP, right: 330, bottom: LIST_TOP + 120 };
-const RECT_EDIT_POLL: RECT = RECT { left: 304, top: 388, right: 346, bottom: 410 };
-const RECT_EDIT_PAUSE: RECT = RECT { left: 304, top: 412, right: 346, bottom: 434 };
-const RECT_EDIT_RESUME: RECT = RECT { left: 304, top: 436, right: 346, bottom: 458 };
-const RECT_SETTINGS: RECT = RECT { left: 118, top: 10, right: 148, bottom: 36 };
+const RECT_EDIT_POLL: RECT = RECT { left: 284, top: 386, right: 322, bottom: 410 };
+const RECT_EDIT_PAUSE: RECT = RECT { left: 284, top: 412, right: 322, bottom: 436 };
+const RECT_EDIT_RESUME: RECT = RECT { left: 284, top: 438, right: 322, bottom: 462 };
+const RECT_SETTINGS: RECT = RECT { left: 316, top: 10, right: 346, bottom: 36 };
 const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
 const RECT_APP_LINK: RECT = RECT { left: 14, top: 478, right: 234, bottom: 508 };
+
+// стрелки-степперы у полей задержек: шаг 0.5 секунды
+const STEP_TOP: i32 = 386;
+const STEP_PITCH: i32 = 26;
+const STEP_X: i32 = 324;
+const STEP_W: i32 = 22;
+const STEP_H: i32 = 24;
+
+fn step_column_rect(field: usize) -> RECT {
+    rc(STEP_X, STEP_TOP + field as i32 * STEP_PITCH, STEP_W, STEP_H)
+}
+
+fn step_up_rect(field: usize) -> RECT {
+    rc(STEP_X, STEP_TOP + field as i32 * STEP_PITCH, STEP_W, STEP_H / 2)
+}
+
+fn step_down_rect(field: usize) -> RECT {
+    rc(
+        STEP_X,
+        STEP_TOP + field as i32 * STEP_PITCH + STEP_H / 2,
+        STEP_W,
+        STEP_H / 2,
+    )
+}
 
 const CARD_TOP: i32 = 112;
 const CARD_HEIGHT: i32 = 68;
@@ -215,6 +239,54 @@ unsafe fn triangle_down(hdc: HDC, rect: &RECT, color: COLORREF) {
         POINT { x: cx + 5, y: cy - 3 },
         POINT { x: cx, y: cy + 4 },
     ];
+    let brush = CreateSolidBrush(color);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Polygon(hdc, &pts);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+unsafe fn tiny_dot(hdc: HDC, rect: &RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Ellipse(hdc, rect.left, rect.top, rect.right, rect.bottom);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+unsafe fn spinner_arrow(hdc: HDC, rect: &RECT, up: bool, hovered: bool, pressed: bool) {
+    let bg = if pressed {
+        PRESSED_BG
+    } else if hovered {
+        HOVER
+    } else {
+        INPUT
+    };
+    fill(hdc, rect, bg);
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let pts = if up {
+        [
+            POINT { x: cx - 3, y: cy + 2 },
+            POINT { x: cx + 3, y: cy + 2 },
+            POINT { x: cx, y: cy - 3 },
+        ]
+    } else {
+        [
+            POINT { x: cx - 3, y: cy - 2 },
+            POINT { x: cx + 3, y: cy - 2 },
+            POINT { x: cx, y: cy + 3 },
+        ]
+    };
+    let color = if hovered || pressed { WHITE } else { SOFT };
     let brush = CreateSolidBrush(color);
     let pen = CreatePen(PS_SOLID, 1, color);
     let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
@@ -345,6 +417,7 @@ enum Hit {
     Back,
     AppLink,
     PlayerLink(usize),
+    Step(usize, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -742,6 +815,46 @@ impl Ui {
                     self.fonts.small,
                     DT_WORDBREAK | DT_NOPREFIX,
                 );
+            } else if self.cfg.enabled {
+                text(
+                    hdc,
+                    "● Слежение активно",
+                    &rc(14, 136, 332, 22),
+                    GREEN,
+                    self.fonts.bold,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                let summary = format!(
+                    "Проверка {} с · пауза {} с · продолжение {} с",
+                    fmt_num(self.cfg.poll),
+                    fmt_num(self.cfg.pause_delay),
+                    fmt_num(self.cfg.resume_delay)
+                );
+                text(
+                    hdc,
+                    &summary,
+                    &rc(14, 160, 332, 20),
+                    SOFT,
+                    self.fonts.normal,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            } else {
+                text(
+                    hdc,
+                    "● Слежение выключено",
+                    &rc(14, 136, 332, 22),
+                    MUTED,
+                    self.fonts.bold,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                text(
+                    hdc,
+                    "Включите «Слежение», чтобы ставить музыку на паузу, когда звук идёт из других программ.",
+                    &rc(14, 160, 332, 36),
+                    MUTED,
+                    self.fonts.small,
+                    DT_WORDBREAK | DT_NOPREFIX,
+                );
             }
 
             // ----- программы -----
@@ -824,13 +937,43 @@ impl Ui {
 
             // ----- настройки -----
             text(hdc, "НАСТРОЙКИ", &rc(14, 368, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Проверять каждые, сек", &rc(14, 388, 240, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Пауза через, сек", &rc(14, 412, 240, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            text(hdc, "Продолжить через, сек", &rc(14, 436, 240, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            let labels = [
+                "Проверять каждые, сек",
+                "Пауза через, сек",
+                "Продолжить через, сек",
+            ];
+            for (i, label) in labels.iter().enumerate() {
+                let top = STEP_TOP + i as i32 * STEP_PITCH;
+                text(
+                    hdc,
+                    label,
+                    &rc(14, top, 250, 24),
+                    FG,
+                    self.fonts.normal,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
+            for i in 0..3 {
+                spinner_arrow(
+                    hdc,
+                    &step_up_rect(i),
+                    true,
+                    is_hover(Hit::Step(i, true)),
+                    is_press(Hit::Step(i, true)),
+                );
+                spinner_arrow(
+                    hdc,
+                    &step_down_rect(i),
+                    false,
+                    is_hover(Hit::Step(i, false)),
+                    is_press(Hit::Step(i, false)),
+                );
+                frame_rect(hdc, &step_column_rect(i), BORDER);
+            }
             text(
                 hdc,
                 "Чем реже проверка, тем меньше нагрузка.",
-                &rc(14, 460, 332, 14),
+                &rc(14, 464, 332, 14),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -862,7 +1005,12 @@ impl Ui {
                 let card = card_rect(i);
                 let selected = self.cfg.player == *key;
                 fill(hdc, &card, CARD);
-                frame_rect(hdc, &card, if selected { ACCENT } else { BORDER });
+                frame_rect(hdc, &card, BORDER);
+                tiny_dot(
+                    hdc,
+                    &rc(24, card.top + 10, 6, 6),
+                    if selected { ACCENT } else { MUTED },
+                );
                 let name = match *key {
                     "ytmd" => "YouTube Music Desktop",
                     "pear" => "Pear Desktop",
@@ -873,7 +1021,7 @@ impl Ui {
                 text(
                     hdc,
                     name,
-                    &rc(24, card.top + 5, 240, 18),
+                    &rc(36, card.top + 5, 228, 18),
                     if selected { WHITE } else { FG },
                     self.fonts.bold,
                     DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
@@ -1050,6 +1198,14 @@ impl Ui {
         if self.hit(&RECT_AUTOSTART, x, y) {
             return Some(Hit::Autostart);
         }
+        for field in 0..3 {
+            if self.hit(&step_up_rect(field), x, y) {
+                return Some(Hit::Step(field, true));
+            }
+            if self.hit(&step_down_rect(field), x, y) {
+                return Some(Hit::Step(field, false));
+            }
+        }
         if self.hit(&RECT_LIST, x, y) {
             let row = ((y - LIST_TOP) / ROW_H) as usize;
             let index = self.scroll + row;
@@ -1170,6 +1326,37 @@ impl Ui {
             Hit::Check => self.start_check(),
             Hit::Player => self.open_menu(MenuKind::Player),
             Hit::Method => self.open_menu(MenuKind::Method),
+            Hit::Step(field, up) => {
+                // сначала фиксируем то, что пользователь мог напечатать в полях
+                for i in 0..3 {
+                    let edit = self.edits[i];
+                    if !edit.0.is_null() {
+                        self.on_edit_commit(edit);
+                    }
+                }
+                let mut cfg = self.shared.config.lock().unwrap();
+                let (current, lo, hi) = match field {
+                    0 => (cfg.poll, 0.2, 5.0),
+                    1 => (cfg.pause_delay, 0.0, 10.0),
+                    _ => (cfg.resume_delay, 0.0, 30.0),
+                };
+                let delta = if up { 0.5 } else { -0.5 };
+                let value = (((current + delta) * 100.0).round() / 100.0).clamp(lo, hi);
+                match field {
+                    0 => cfg.poll = value,
+                    1 => cfg.pause_delay = value,
+                    _ => cfg.resume_delay = value,
+                }
+                let _ = config::save(&cfg);
+                self.cfg = cfg.clone();
+                drop(cfg);
+                if let Some(&edit) = self.edits.get(field) {
+                    if !edit.0.is_null() {
+                        let text = wz(&fmt_num(value));
+                        let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+                    }
+                }
+            }
             Hit::Enabled => {
                 let mut cfg = self.shared.config.lock().unwrap();
                 cfg.enabled = !cfg.enabled;
