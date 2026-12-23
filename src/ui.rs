@@ -7,7 +7,7 @@ use crate::state::Shared;
 use crate::smtc;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -28,12 +28,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WW: i32 = 360;
-const WH: i32 = 540;
+const WH: i32 = 580;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_REPO_URL: &str = "https://github.com/difilay/autopause-rs";
-const ROW_H: i32 = 18;
+const ROW_H: i32 = 20;
 const ROWS_VISIBLE: usize = 6;
-const LIST_TOP: i32 = 222;
+const LIST_TOP: i32 = 228;
 
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_SHOW: u32 = WM_APP + 2;
@@ -43,6 +43,8 @@ const TRAY_UID: u32 = 1;
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
+// исходные оконные процедуры полей ввода (нужны, чтобы пробрасывать колесо мыши родителю)
+static EDIT_PROCS: Mutex<Vec<(usize, isize)>> = Mutex::new(Vec::new());
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
@@ -88,23 +90,23 @@ fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
     }
 }
 
-const RECT_CONNECT: RECT = RECT { left: 190, top: 10, right: 294, bottom: 36 };
-const RECT_CHECK: RECT = RECT { left: 120, top: 10, right: 186, bottom: 36 };
+const RECT_CONNECT: RECT = RECT { left: 196, top: 10, right: 300, bottom: 36 };
+const RECT_CHECK: RECT = RECT { left: 126, top: 10, right: 192, bottom: 36 };
 const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
 const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
 const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
-const RECT_AUTOSTART: RECT = RECT { left: 10, top: 476, right: 310, bottom: 504 };
+const RECT_AUTOSTART: RECT = RECT { left: 10, top: 504, right: 310, bottom: 532 };
 const RECT_LIST: RECT = RECT { left: 20, top: LIST_TOP, right: 330, bottom: LIST_TOP + 120 };
-const RECT_EDIT_POLL: RECT = RECT { left: 284, top: 386, right: 322, bottom: 410 };
-const RECT_EDIT_PAUSE: RECT = RECT { left: 284, top: 412, right: 322, bottom: 436 };
-const RECT_EDIT_RESUME: RECT = RECT { left: 284, top: 438, right: 322, bottom: 462 };
+const RECT_EDIT_POLL: RECT = RECT { left: 284, top: 398, right: 322, bottom: 422 };
+const RECT_EDIT_PAUSE: RECT = RECT { left: 284, top: 426, right: 322, bottom: 450 };
+const RECT_EDIT_RESUME: RECT = RECT { left: 284, top: 454, right: 322, bottom: 478 };
 const RECT_SETTINGS: RECT = RECT { left: 316, top: 10, right: 346, bottom: 36 };
 const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
-const RECT_APP_LINK: RECT = RECT { left: 14, top: 478, right: 234, bottom: 508 };
+const RECT_APP_LINK: RECT = RECT { left: 14, top: 526, right: 234, bottom: 556 };
 
-// стрелки-степперы у полей задержек: шаг 0.5 секунды
-const STEP_TOP: i32 = 386;
-const STEP_PITCH: i32 = 26;
+// поля задержек: стрелки-степперы шагают на 0.5 с, колесо — на 0.1 с
+const STEP_TOP: i32 = 398;
+const STEP_PITCH: i32 = 28;
 const STEP_X: i32 = 324;
 const STEP_W: i32 = 22;
 const STEP_H: i32 = 24;
@@ -127,8 +129,8 @@ fn step_down_rect(field: usize) -> RECT {
 }
 
 const CARD_TOP: i32 = 112;
-const CARD_HEIGHT: i32 = 68;
-const CARD_PITCH: i32 = 72;
+const CARD_HEIGHT: i32 = 76;
+const CARD_PITCH: i32 = 80;
 const PLAYER_KEYS: [&str; 4] = ["ytmd", "pear", "metrolist", "ytmrs"];
 
 fn card_rect(index: usize) -> RECT {
@@ -136,7 +138,7 @@ fn card_rect(index: usize) -> RECT {
 }
 
 fn card_link_rect(index: usize) -> RECT {
-    rc(282, CARD_TOP + index as i32 * CARD_PITCH + 4, 54, 20)
+    rc(282, CARD_TOP + index as i32 * CARD_PITCH + 5, 54, 22)
 }
 
 const DT_FLAGS: u32 = 0x0000; // DT_LEFT
@@ -608,10 +610,10 @@ impl Ui {
             hwnd: HWND(std::ptr::null_mut()),
             fonts: Fonts {
                 title: make_font(-16, 700),
-                bold: make_font(-13, 700),
-                normal: make_font(-12, 400),
-                small: make_font(-11, 400),
-                small_bold: make_font(-11, 700),
+                bold: make_font(-14, 700),
+                normal: make_font(-13, 400),
+                small: make_font(-12, 400),
+                small_bold: make_font(-12, 700),
             },
             brush_input,
             edits: [HWND(std::ptr::null_mut()); 3],
@@ -637,7 +639,7 @@ impl Ui {
         for i in 0..3 {
             let text = wz(&fmt_num(values[i]));
             // поля задержек живут на главном экране; на странице плеера скрываются
-            let style = WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | 0x0080 | 0x0002);
+            let style = WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | 0x0080 | 0x0001);
             if let Ok(edit) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
@@ -658,6 +660,18 @@ impl Ui {
                     WPARAM(self.fonts.normal.0 as usize),
                     LPARAM(1),
                 );
+                // колесо над полем тоже должно менять значение, а не теряться в EDIT
+                let old = GetWindowLongPtrW(edit, GWLP_WNDPROC);
+                if let Ok(mut procs) = EDIT_PROCS.lock() {
+                    procs.push((edit.0 as usize, old));
+                }
+                let new_proc = edit_wndproc as unsafe extern "system" fn(
+                    HWND,
+                    u32,
+                    WPARAM,
+                    LPARAM,
+                ) -> LRESULT as usize as isize;
+                let _ = SetWindowLongPtrW(edit, GWLP_WNDPROC, new_proc);
                 self.edits[i] = edit;
             }
         }
@@ -810,7 +824,7 @@ impl Ui {
                 text(
                     hdc,
                     player.hint(),
-                    &rc(14, 134, 332, 56),
+                    &rc(14, 134, 332, 60),
                     MUTED,
                     self.fonts.small,
                     DT_WORDBREAK | DT_NOPREFIX,
@@ -819,21 +833,15 @@ impl Ui {
                 text(
                     hdc,
                     "● Слежение активно",
-                    &rc(14, 136, 332, 22),
+                    &rc(14, 138, 332, 26),
                     GREEN,
-                    self.fonts.bold,
+                    self.fonts.title,
                     DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                let summary = format!(
-                    "Проверка {} с · пауза {} с · продолжение {} с",
-                    fmt_num(self.cfg.poll),
-                    fmt_num(self.cfg.pause_delay),
-                    fmt_num(self.cfg.resume_delay)
                 );
                 text(
                     hdc,
-                    &summary,
-                    &rc(14, 160, 332, 20),
+                    "Пауза при звуке в отмеченных программах",
+                    &rc(14, 166, 332, 22),
                     SOFT,
                     self.fonts.normal,
                     DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -842,25 +850,25 @@ impl Ui {
                 text(
                     hdc,
                     "● Слежение выключено",
-                    &rc(14, 136, 332, 22),
+                    &rc(14, 138, 332, 26),
                     MUTED,
-                    self.fonts.bold,
+                    self.fonts.title,
                     DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
                 text(
                     hdc,
-                    "Включите «Слежение», чтобы ставить музыку на паузу, когда звук идёт из других программ.",
-                    &rc(14, 160, 332, 36),
+                    "Включите слежение, чтобы пауза работала.",
+                    &rc(14, 166, 332, 22),
                     MUTED,
-                    self.fonts.small,
-                    DT_WORDBREAK | DT_NOPREFIX,
+                    self.fonts.normal,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
             }
 
             // ----- программы -----
-            text(hdc, "ПРОГРАММЫ", &rc(14, 196, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            fill(hdc, &rc(14, 214, 332, 130), CARD);
-            frame_rect(hdc, &rc(14, 214, 332, 130), BORDER);
+            text(hdc, "ПРОГРАММЫ", &rc(14, 200, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            fill(hdc, &rc(14, 220, 332, 130), CARD);
+            frame_rect(hdc, &rc(14, 220, 332, 130), BORDER);
 
             let total = self.programs.len();
             let names: Vec<&String> = self.programs.iter().skip(self.scroll).take(ROWS_VISIBLE).collect();
@@ -873,7 +881,7 @@ impl Ui {
                     fill(hdc, &rc(17, y, 310, ROW_H), if row_press { PRESSED_BG } else { HOVER });
                 }
                 let checked = self.cfg.monitored.iter().any(|m| m == *name);
-                let box_rect = rc(20, y + 3, 12, 12);
+                let box_rect = rc(20, y + 4, 12, 12);
                 let (bg, border) = if checked {
                     if row_press {
                         (ACCENT_PRESSED, ACCENT_PRESSED)
@@ -897,7 +905,7 @@ impl Ui {
                 text(
                     hdc,
                     name,
-                    &rc(38, y, 232, 18),
+                    &rc(38, y, 232, 20),
                     FG,
                     self.fonts.normal,
                     DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
@@ -907,7 +915,7 @@ impl Ui {
                     text(
                         hdc,
                         "● звук",
-                        &rc(272, y, 54, 18),
+                        &rc(272, y, 54, 20),
                         GREEN,
                         self.fonts.small_bold,
                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -915,8 +923,8 @@ impl Ui {
                 }
             }
             if total > ROWS_VISIBLE {
-                fill(hdc, &rc(330, LIST_TOP, 4, 116), INPUT);
-                let track = 116.0f64;
+                fill(hdc, &rc(330, LIST_TOP, 4, 120), INPUT);
+                let track = 120.0f64;
                 let thumb = (track * ROWS_VISIBLE as f64 / total as f64).max(18.0);
                 let max_scroll = total - ROWS_VISIBLE;
                 let pos = if max_scroll > 0 {
@@ -929,14 +937,14 @@ impl Ui {
             text(
                 hdc,
                 "Программа появляется в списке после первого звука в ней.",
-                &rc(14, 346, 332, 14),
+                &rc(14, 352, 332, 16),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
 
             // ----- настройки -----
-            text(hdc, "НАСТРОЙКИ", &rc(14, 368, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "НАСТРОЙКИ", &rc(14, 376, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             let labels = [
                 "Проверять каждые, сек",
                 "Пауза через, сек",
@@ -973,16 +981,16 @@ impl Ui {
             text(
                 hdc,
                 "Чем реже проверка, тем меньше нагрузка.",
-                &rc(14, 464, 332, 14),
+                &rc(14, 486, 332, 16),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
             checkbox(
                 hdc,
-                rc(14, 484, 14, 14),
+                rc(14, 512, 14, 14),
                 self.cfg.autostart,
-                &rc(32, 480, 280, 24),
+                &rc(32, 508, 280, 24),
                 "Запускать вместе с Windows",
                 &self.fonts,
                 is_hover(Hit::Autostart),
@@ -991,7 +999,7 @@ impl Ui {
             text(
                 hdc,
                 &self.status,
-                &rc(14, 508, 332, 28),
+                &rc(14, 542, 332, 32),
                 MUTED,
                 self.fonts.small,
                 DT_WORDBREAK | DT_NOPREFIX,
@@ -1008,7 +1016,7 @@ impl Ui {
                 frame_rect(hdc, &card, BORDER);
                 tiny_dot(
                     hdc,
-                    &rc(24, card.top + 10, 6, 6),
+                    &rc(24, card.top + 12, 6, 6),
                     if selected { ACCENT } else { MUTED },
                 );
                 let name = match *key {
@@ -1021,7 +1029,7 @@ impl Ui {
                 text(
                     hdc,
                     name,
-                    &rc(36, card.top + 5, 228, 18),
+                    &rc(36, card.top + 5, 228, 22),
                     if selected { WHITE } else { FG },
                     self.fonts.bold,
                     DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
@@ -1029,7 +1037,7 @@ impl Ui {
                 text(
                     hdc,
                     desc,
-                    &rc(24, card.top + 25, 288, 26),
+                    &rc(24, card.top + 28, 288, 30),
                     SOFT,
                     self.fonts.small,
                     DT_WORDBREAK | DT_NOPREFIX,
@@ -1037,7 +1045,7 @@ impl Ui {
                 text(
                     hdc,
                     phone,
-                    &rc(24, card.top + 51, 288, 14),
+                    &rc(24, card.top + 58, 288, 16),
                     if phone_ok { GREEN } else { MUTED },
                     if phone_ok { self.fonts.small_bold } else { self.fonts.small },
                     DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -1061,11 +1069,11 @@ impl Ui {
             }
 
             // ----- о программе -----
-            text(hdc, "О ПРОГРАММЕ", &rc(14, 406, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "О ПРОГРАММЕ", &rc(14, 446, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             text(
                 hdc,
                 "AutoPause — автопауза музыки, когда звук идёт из других программ.",
-                &rc(14, 422, 332, 32),
+                &rc(14, 464, 332, 36),
                 SOFT,
                 self.fonts.small,
                 DT_WORDBREAK | DT_NOPREFIX,
@@ -1073,7 +1081,7 @@ impl Ui {
             text(
                 hdc,
                 &format!("Версия {}", APP_VERSION),
-                &rc(14, 456, 200, 16),
+                &rc(14, 504, 200, 16),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -1326,37 +1334,7 @@ impl Ui {
             Hit::Check => self.start_check(),
             Hit::Player => self.open_menu(MenuKind::Player),
             Hit::Method => self.open_menu(MenuKind::Method),
-            Hit::Step(field, up) => {
-                // сначала фиксируем то, что пользователь мог напечатать в полях
-                for i in 0..3 {
-                    let edit = self.edits[i];
-                    if !edit.0.is_null() {
-                        self.on_edit_commit(edit);
-                    }
-                }
-                let mut cfg = self.shared.config.lock().unwrap();
-                let (current, lo, hi) = match field {
-                    0 => (cfg.poll, 0.2, 5.0),
-                    1 => (cfg.pause_delay, 0.0, 10.0),
-                    _ => (cfg.resume_delay, 0.0, 30.0),
-                };
-                let delta = if up { 0.5 } else { -0.5 };
-                let value = (((current + delta) * 100.0).round() / 100.0).clamp(lo, hi);
-                match field {
-                    0 => cfg.poll = value,
-                    1 => cfg.pause_delay = value,
-                    _ => cfg.resume_delay = value,
-                }
-                let _ = config::save(&cfg);
-                self.cfg = cfg.clone();
-                drop(cfg);
-                if let Some(&edit) = self.edits.get(field) {
-                    if !edit.0.is_null() {
-                        let text = wz(&fmt_num(value));
-                        let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
-                    }
-                }
-            }
+            Hit::Step(field, up) => self.change_delay(field, if up { 0.5 } else { -0.5 }),
             Hit::Enabled => {
                 let mut cfg = self.shared.config.lock().unwrap();
                 cfg.enabled = !cfg.enabled;
@@ -1440,6 +1418,37 @@ impl Ui {
         self.cfg = cfg.clone();
     }
 
+    unsafe fn change_delay(&mut self, field: usize, delta: f64) {
+        // сначала фиксируем то, что пользователь мог напечатать в полях
+        for i in 0..3 {
+            let edit = self.edits[i];
+            if !edit.0.is_null() {
+                self.on_edit_commit(edit);
+            }
+        }
+        let mut cfg = self.shared.config.lock().unwrap();
+        let (current, lo, hi) = match field {
+            0 => (cfg.poll, 0.2, 5.0),
+            1 => (cfg.pause_delay, 0.0, 10.0),
+            _ => (cfg.resume_delay, 0.0, 30.0),
+        };
+        let value = (((current + delta) * 100.0).round() / 100.0).clamp(lo, hi);
+        match field {
+            0 => cfg.poll = value,
+            1 => cfg.pause_delay = value,
+            _ => cfg.resume_delay = value,
+        }
+        let _ = config::save(&cfg);
+        self.cfg = cfg.clone();
+        drop(cfg);
+        if let Some(&edit) = self.edits.get(field) {
+            if !edit.0.is_null() {
+                let text = wz(&fmt_num(value));
+                let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+            }
+        }
+    }
+
     unsafe fn redraw(&self) {
         let _ = InvalidateRect(self.hwnd, None, false);
         let _ = UpdateWindow(self.hwnd);
@@ -1449,25 +1458,40 @@ impl Ui {
         if self.page != Page::Main {
             return;
         }
-        let total = self.programs.len();
-        if total <= ROWS_VISIBLE {
-            return;
-        }
-        // координаты экрана -> клиентские, чтобы прокрутка работала только над списком
+        // координаты экрана -> клиентские
         let mut pt = POINT {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
         let _ = ScreenToClient(self.hwnd, &mut pt);
+        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        if delta == 0 {
+            return;
+        }
+        // колесо над строкой задержки меняет значение на 0.1 секунды
+        let step = if delta > 0 { 0.1 } else { -0.1 };
+        for field in 0..3 {
+            let top = STEP_TOP + field as i32 * STEP_PITCH;
+            if pt.y >= top && pt.y < top + STEP_H && pt.x >= 14 && pt.x < 346 {
+                self.change_delay(field, step);
+                self.redraw();
+                return;
+            }
+        }
+        // прокрутка списка программ
+        let total = self.programs.len();
+        if total <= ROWS_VISIBLE {
+            return;
+        }
         if !self.hit(&RECT_LIST, pt.x, pt.y) {
             return;
         }
-        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
-        if delta >= 0 {
+        if delta > 0 {
             self.scroll = self.scroll.saturating_sub(2);
         } else {
             self.scroll = (self.scroll + 2).min(total - ROWS_VISIBLE);
         }
+        self.redraw();
     }
 
     unsafe fn on_edit_commit(&mut self, child: HWND) {
@@ -1549,6 +1573,32 @@ impl Drop for Ui {
             let _ = DeleteObject(HGDIOBJ(self.fonts.small_bold.0));
             let _ = DeleteObject(HGDIOBJ(self.brush_input.0));
         }
+    }
+}
+
+unsafe extern "system" fn edit_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_MOUSEWHEEL {
+        if let Ok(parent) = GetParent(hwnd) {
+            let _ = SendMessageW(parent, WM_MOUSEWHEEL, wparam, lparam);
+            return LRESULT(0);
+        }
+    }
+    let old = EDIT_PROCS
+        .lock()
+        .ok()
+        .and_then(|procs| procs.iter().find(|(h, _)| *h == hwnd.0 as usize).map(|(_, p)| *p))
+        .unwrap_or(0);
+    if old != 0 {
+        let func: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+            std::mem::transmute(old);
+        CallWindowProcW(Some(func), hwnd, msg, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 }
 
