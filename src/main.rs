@@ -1,0 +1,69 @@
+#![windows_subsystem = "windows"]
+
+mod audio;
+mod autostart;
+mod config;
+mod players;
+mod smtc;
+mod state;
+mod sysutil;
+mod ui;
+mod worker;
+
+use std::io::Write;
+use std::sync::Arc;
+
+use windows::core::w;
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+
+const WM_APP_SHOW: u32 = 0x8000 + 2;
+
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let dir = config::config_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("crash.log"))
+        {
+            let _ = writeln!(file, "panic: {info}");
+        }
+    }));
+}
+
+fn main() {
+    install_panic_hook();
+
+    let args: Vec<String> = std::env::args().collect();
+    let hidden = args.iter().any(|a| a == "--hidden");
+    let window_flag = args.iter().any(|a| a == "--window");
+
+    // один экземпляр: второй запуск просто показывает окно первого
+    unsafe {
+        let _mutex = CreateMutexW(None, false, w!("YTMDAutoPauseSingleInstance"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(hwnd) = FindWindowW(w!("AutoPauseTrayWnd"), None) {
+                if !hwnd.0.is_null() {
+                    let _ = PostMessageW(hwnd, WM_APP_SHOW, WPARAM(0), LPARAM(0));
+                }
+            }
+            return;
+        }
+    }
+
+    let mut cfg = config::load();
+    cfg.validate();
+    if cfg.autostart {
+        // обновляем путь в автозапуске (например, после обновления программы)
+        let _ = autostart::set(true);
+    }
+
+    let show_window = window_flag || !hidden;
+    let shared = Arc::new(state::Shared::new(cfg));
+    let code = ui::run(shared, show_window);
+    std::process::exit(code);
+}
+

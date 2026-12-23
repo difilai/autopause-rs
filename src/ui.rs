@@ -1,0 +1,1709 @@
+//! Окно настроек и значок в трее — Win32 напрямую, без GUI-фреймворков.
+
+use crate::audio::{self, IGNORE, THRESHOLD};
+use crate::config::{self, Config, APP_NAME};
+use crate::players::Player;
+use crate::state::Shared;
+use crate::smtc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+};
+use windows::Win32::UI::Shell::{
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const WW: i32 = 360;
+const WH: i32 = 540;
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const APP_REPO_URL: &str = "https://github.com/difilay/autopause-rs";
+const ROW_H: i32 = 18;
+const ROWS_VISIBLE: usize = 6;
+const LIST_TOP: i32 = 222;
+
+const WM_APP_TRAY: u32 = WM_APP + 1;
+const WM_APP_SHOW: u32 = WM_APP + 2;
+const WM_APP_REFRESH: u32 = WM_APP + 3;
+const TRAY_UID: u32 = 1;
+
+static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
+
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+}
+
+const BG: COLORREF = COLORREF(0x141212);
+const CARD: COLORREF = COLORREF(0x1b1818);
+const INPUT: COLORREF = COLORREF(0x252020);
+const BORDER: COLORREF = COLORREF(0x33302c);
+const FG: COLORREF = COLORREF(0xf1ecec);
+const MUTED: COLORREF = COLORREF(0x8f8585);
+const ACCENT: COLORREF = COLORREF(0x2d2dff);
+const WHITE: COLORREF = COLORREF(0xffffff);
+const GREEN: COLORREF = COLORREF(0x84dc3d);
+
+// состояния наведения/нажатия и тёмное выпадающее меню
+const HOVER: COLORREF = COLORREF(0x2e2626);
+const PRESSED_BG: COLORREF = COLORREF(0x423636);
+const ACCENT_HOVER: COLORREF = COLORREF(0x4646ff);
+const ACCENT_PRESSED: COLORREF = COLORREF(0x1919c8);
+const MENU_BG: COLORREF = COLORREF(0x211a1a);
+const MENU_BORDER: COLORREF = COLORREF(0x544646);
+const MENU_HOVER: COLORREF = COLORREF(0x3e3030);
+const MENU_PRESSED: COLORREF = COLORREF(0x4d3c3c);
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn wz(text: &str) -> Vec<u16> {
+    let mut out = wide(text);
+    out.push(0);
+    out
+}
+
+fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+const RECT_CONNECT: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
+const RECT_CHECK: RECT = RECT { left: 170, top: 10, right: 236, bottom: 36 };
+const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
+const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
+const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
+const RECT_AUTOSTART: RECT = RECT { left: 10, top: 236, right: 310, bottom: 264 };
+const RECT_LIST: RECT = RECT { left: 20, top: 222, right: 330, bottom: 342 };
+const RECT_EDIT_POLL: RECT = RECT { left: 304, top: 112, right: 346, bottom: 134 };
+const RECT_EDIT_PAUSE: RECT = RECT { left: 304, top: 144, right: 346, bottom: 166 };
+const RECT_EDIT_RESUME: RECT = RECT { left: 304, top: 176, right: 346, bottom: 198 };
+const RECT_SETTINGS: RECT = RECT { left: 118, top: 10, right: 148, bottom: 36 };
+const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
+const RECT_PLAYER_PAGE: RECT = RECT { left: 206, top: 456, right: 340, bottom: 486 };
+const RECT_APP_LINK: RECT = RECT { left: 14, top: 404, right: 234, bottom: 434 };
+
+const DT_FLAGS: u32 = 0x0000; // DT_LEFT
+const DT_NOPREFIX: u32 = 0x0800;
+const DT_VCENTER: u32 = 0x0004;
+const DT_SINGLELINE: u32 = 0x0020;
+const DT_WORDBREAK: u32 = 0x0010;
+const DT_END_ELLIPSIS: u32 = 0x8000;
+const DT_CENTER: u32 = 0x0001;
+const DT_RIGHT: u32 = 0x0002;
+
+struct Fonts {
+    title: HFONT,
+    normal: HFONT,
+    small: HFONT,
+    small_bold: HFONT,
+}
+
+unsafe fn make_font(height: i32, weight: i32) -> HFONT {
+    CreateFontW(
+        height,
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET.0 as u32,
+        0,
+        0,
+        0,
+        0,
+        w!("Segoe UI"),
+    )
+}
+
+unsafe fn fill(hdc: HDC, rect: &RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    FillRect(hdc, rect, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
+unsafe fn text(
+    hdc: HDC,
+    value: &str,
+    rect: &RECT,
+    color: COLORREF,
+    font: HFONT,
+    flags: u32,
+) {
+    if value.is_empty() {
+        return;
+    }
+    let mut data = wide(value);
+    let old = SelectObject(hdc, HGDIOBJ(font.0));
+    SetTextColor(hdc, color);
+    SetBkMode(hdc, TRANSPARENT);
+    let mut r = *rect;
+    DrawTextW(hdc, &mut data, &mut r, DRAW_TEXT_FORMAT(flags));
+    SelectObject(hdc, old);
+}
+
+unsafe fn round_rect(hdc: HDC, rect: &RECT, color: COLORREF, radius: i32) {
+    let brush = CreateSolidBrush(color);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+unsafe fn frame_rect(hdc: HDC, rect: &RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    FrameRect(hdc, rect, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
+unsafe fn button(
+    hdc: HDC,
+    rect: &RECT,
+    label: &str,
+    bg: COLORREF,
+    fg: COLORREF,
+    font: HFONT,
+) {
+    round_rect(hdc, rect, bg, 5);
+    text(hdc, label, rect, fg, font, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+unsafe fn triangle_down(hdc: HDC, rect: &RECT, color: COLORREF) {
+    let cx = rect.right - 15;
+    let cy = (rect.top + rect.bottom) / 2;
+    let pts = [
+        POINT { x: cx - 5, y: cy - 3 },
+        POINT { x: cx + 5, y: cy - 3 },
+        POINT { x: cx, y: cy + 4 },
+    ];
+    let brush = CreateSolidBrush(color);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Polygon(hdc, &pts);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+unsafe fn dropdown(
+    hdc: HDC,
+    rect: &RECT,
+    label: &str,
+    font: HFONT,
+    hovered: bool,
+    pressed: bool,
+    open: bool,
+) {
+    let bg = if pressed {
+        PRESSED_BG
+    } else if hovered || open {
+        HOVER
+    } else {
+        INPUT
+    };
+    round_rect(hdc, rect, bg, 5);
+    let inner = RECT {
+        left: rect.left + 10,
+        top: rect.top,
+        right: rect.right - 24,
+        bottom: rect.bottom,
+    };
+    text(hdc, label, &inner, FG, font, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    triangle_down(hdc, rect, if open || hovered { FG } else { MUTED });
+}
+
+/// Галочка рисуется линиями, а не символом «✓»: так она ровно по центру
+/// квадратика и не зависит от шрифтовых подстановок.
+unsafe fn check_mark(hdc: HDC, box_rect: &RECT) {
+    let w = box_rect.right - box_rect.left;
+    let h = box_rect.bottom - box_rect.top;
+    let x = box_rect.left;
+    let y = box_rect.top;
+    let pts = [
+        POINT { x: x + (w as f32 * 0.22) as i32, y: y + (h as f32 * 0.52) as i32 },
+        POINT { x: x + (w as f32 * 0.42) as i32, y: y + (h as f32 * 0.72) as i32 },
+        POINT { x: x + (w as f32 * 0.78) as i32, y: y + (h as f32 * 0.30) as i32 },
+    ];
+    let pen = CreatePen(PS_SOLID, 2, WHITE);
+    let old = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Polyline(hdc, &pts);
+    SelectObject(hdc, old);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+unsafe fn checkbox(
+    hdc: HDC,
+    box_rect: RECT,
+    checked: bool,
+    label_rect: &RECT,
+    label: &str,
+    fonts: &Fonts,
+    hovered: bool,
+    pressed: bool,
+) {
+    let (bg, border) = if checked {
+        if pressed {
+            (ACCENT_PRESSED, ACCENT_PRESSED)
+        } else if hovered {
+            (ACCENT_HOVER, ACCENT_HOVER)
+        } else {
+            (ACCENT, ACCENT)
+        }
+    } else if pressed {
+        (PRESSED_BG, MUTED)
+    } else if hovered {
+        (HOVER, MUTED)
+    } else {
+        (INPUT, BORDER)
+    };
+    fill(hdc, &box_rect, bg);
+    frame_rect(hdc, &box_rect, border);
+    if checked {
+        check_mark(hdc, &box_rect);
+    }
+    text(
+        hdc,
+        label,
+        label_rect,
+        if hovered || pressed { WHITE } else { FG },
+        fonts.normal,
+        DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+}
+
+fn fmt_num(v: f64) -> String {
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    if s.is_empty() { "0".to_string() } else { s }
+}
+
+fn method_label(cfg: &Config) -> &'static str {
+    let key = if cfg.player == "metrolist" {
+        cfg.players.metrolist.method.as_str()
+    } else {
+        cfg.players.ytmrs.method.as_str()
+    };
+    match key {
+        "pause" => "Пауза (медиа Windows)",
+        "mute" => "Приглушение звука",
+        _ => "Авто",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Connect,
+    Check,
+    Player,
+    Method,
+    Enabled,
+    Autostart,
+    Row(usize),
+    MenuItem(usize),
+    Settings,
+    Back,
+    PlayerPage,
+    AppPage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Main,
+    Settings,
+}
+
+/// Краткое описание плеера: зачем он, есть ли на телефоне, официальная страница.
+fn player_info(key: &str) -> (&'static str, &'static str, bool, &'static str) {
+    match key {
+        "ytmd" => (
+            "Максимум возможностей: плагины, темы, горячие клавиши, Discord, Last.fm и Companion Server для сторонних приложений.",
+            "Только для ПК",
+            false,
+            "https://github.com/ytmdesktop/ytmdesktop",
+        ),
+        "pear" => (
+            "Богатые встроенные плагины: SponsorBlock, эквалайзер, скачивание треков, синхронизированные тексты и много тем.",
+            "Только для ПК",
+            false,
+            "https://github.com/pear-devs/pear-desktop",
+        ),
+        "metrolist" => (
+            "Красивый клиент в стиле Material Design без рекламы: один и тот же плеер на компьютере и телефоне.",
+            "Есть на телефоне (Android и iOS)",
+            true,
+            "https://github.com/MetrolistGroup/Metrolist",
+        ),
+        _ => (
+            "Написан на Rust, без Electron: самый лёгкий — в разы меньше памяти и энергии, чем у браузерных клиентов. Сейчас называется Aeri.",
+            "Только для ПК",
+            false,
+            "https://github.com/grapedjuice/ytm-rs",
+        ),
+    }
+}
+
+/// Текст-кнопка со сменой фона при наведении и нажатии.
+unsafe fn text_button(
+    hdc: HDC,
+    rect: &RECT,
+    label: &str,
+    font: HFONT,
+    hovered: bool,
+    pressed: bool,
+    accent_text: bool,
+) {
+    let bg = if pressed {
+        PRESSED_BG
+    } else if hovered {
+        HOVER
+    } else {
+        INPUT
+    };
+    round_rect(hdc, rect, bg, 5);
+    let fg = if accent_text {
+        if hovered || pressed { ACCENT_HOVER } else { ACCENT }
+    } else if hovered || pressed {
+        WHITE
+    } else {
+        FG
+    };
+    text(hdc, label, rect, fg, font, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+unsafe fn open_url(hwnd: HWND, url: &str) {
+    let file = wz(url);
+    let _ = ShellExecuteW(
+        hwnd,
+        w!("open"),
+        PCWSTR(file.as_ptr()),
+        PCWSTR::null(),
+        PCWSTR::null(),
+        SW_SHOWNORMAL,
+    );
+}
+
+unsafe fn gear_icon(hdc: HDC, rect: &RECT, bg: COLORREF, color: COLORREF) {
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let brush = CreateSolidBrush(bg);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    // зубцы
+    let tooth_pen = CreatePen(PS_SOLID, 3, color);
+    let old_tooth = SelectObject(hdc, HGDIOBJ(tooth_pen.0));
+    for i in 0..8 {
+        let angle = i as f64 * std::f64::consts::FRAC_PI_4;
+        let (s, c) = angle.sin_cos();
+        let x1 = cx + (c * 5.5).round() as i32;
+        let y1 = cy + (s * 5.5).round() as i32;
+        let x2 = cx + (c * 9.0).round() as i32;
+        let y2 = cy + (s * 9.0).round() as i32;
+        let _ = MoveToEx(hdc, x1, y1, None);
+        let _ = LineTo(hdc, x2, y2);
+    }
+    SelectObject(hdc, old_tooth);
+    let _ = DeleteObject(HGDIOBJ(tooth_pen.0));
+    // кольцо
+    let ring_pen = CreatePen(PS_SOLID, 3, color);
+    let old_pen = SelectObject(hdc, HGDIOBJ(ring_pen.0));
+    let _ = Ellipse(hdc, cx - 6, cy - 6, cx + 6, cy + 6);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(ring_pen.0));
+    // ось
+    let dot_brush = CreateSolidBrush(color);
+    let old_dot = SelectObject(hdc, HGDIOBJ(dot_brush.0));
+    let _ = Ellipse(hdc, cx - 2, cy - 2, cx + 2, cy + 2);
+    SelectObject(hdc, old_dot);
+    let _ = DeleteObject(HGDIOBJ(dot_brush.0));
+    SelectObject(hdc, old_brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuKind {
+    Player,
+    Method,
+}
+
+fn menu_items(kind: MenuKind) -> &'static [(&'static str, &'static str)] {
+    match kind {
+        MenuKind::Player => &[
+            ("ytmd", "YouTube Music Desktop"),
+            ("pear", "Pear Desktop"),
+            ("metrolist", "Metrolist Desktop"),
+            ("ytmrs", "ytm-rs"),
+        ],
+        MenuKind::Method => &[
+            ("auto", "Авто"),
+            ("pause", "Пауза (медиа Windows)"),
+            ("mute", "Приглушение звука"),
+        ],
+    }
+}
+
+const MENU_W: i32 = 220;
+const MENU_ITEM_H: i32 = 26;
+const MENU_PAD: i32 = 4;
+
+fn menu_rect(kind: MenuKind) -> RECT {
+    let (left, top) = match kind {
+        MenuKind::Player => (RECT_PLAYER.left, RECT_PLAYER.bottom + 2),
+        MenuKind::Method => (RECT_METHOD.left, RECT_METHOD.bottom + 2),
+    };
+    let height = MENU_PAD * 2 + MENU_ITEM_H * menu_items(kind).len() as i32;
+    rc(left, top, MENU_W, height)
+}
+
+fn menu_item_rect(kind: MenuKind, index: usize) -> RECT {
+    let menu = menu_rect(kind);
+    let top = menu.top + MENU_PAD + index as i32 * MENU_ITEM_H;
+    RECT {
+        left: menu.left + MENU_PAD,
+        top,
+        right: menu.right - MENU_PAD,
+        bottom: top + MENU_ITEM_H,
+    }
+}
+
+struct Ui {
+    shared: Arc<Shared>,
+    hwnd: HWND,
+    fonts: Fonts,
+    brush_input: HBRUSH,
+    edits: [HWND; 3],
+    programs: BTreeSet<String>,
+    peaks: HashMap<String, f32>,
+    scroll: usize,
+    cfg: Config,
+    status: String,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
+    menu: Option<MenuKind>,
+    tracking: bool,
+    page: Page,
+}
+
+impl Ui {
+    unsafe fn new(shared: Arc<Shared>, cfg: Config) -> Self {
+        let brush_input = CreateSolidBrush(INPUT);
+        let mut programs = BTreeSet::new();
+        for name in &cfg.monitored {
+            programs.insert(name.clone());
+        }
+        Self {
+            shared,
+            hwnd: HWND(std::ptr::null_mut()),
+            fonts: Fonts {
+                title: make_font(-16, 700),
+                normal: make_font(-12, 400),
+                small: make_font(-11, 400),
+                small_bold: make_font(-11, 700),
+            },
+            brush_input,
+            edits: [HWND(std::ptr::null_mut()); 3],
+            programs,
+            peaks: HashMap::new(),
+            scroll: 0,
+            cfg,
+            status: String::new(),
+            hover: None,
+            pressed: None,
+            menu: None,
+            tracking: false,
+            page: Page::Main,
+        }
+    }
+
+    unsafe fn setup(&mut self, hwnd: HWND) {
+        self.hwnd = hwnd;
+        let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
+        let rects = [RECT_EDIT_POLL, RECT_EDIT_PAUSE, RECT_EDIT_RESUME];
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        let instance = HINSTANCE(module.0);
+        for i in 0..3 {
+            let text = wz(&fmt_num(values[i]));
+            // поля живут на странице «Настройки» и по умолчанию скрыты
+            let style = WINDOW_STYLE(WS_CHILD.0 | 0x0080 | 0x0002);
+            if let Ok(edit) = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                PCWSTR(text.as_ptr()),
+                style,
+                rects[i].left,
+                rects[i].top,
+                rects[i].right - rects[i].left,
+                rects[i].bottom - rects[i].top,
+                hwnd,
+                HMENU(std::ptr::null_mut()),
+                instance,
+                None,
+            ) {
+                SendMessageW(
+                    edit,
+                    WM_SETFONT,
+                    WPARAM(self.fonts.normal.0 as usize),
+                    LPARAM(1),
+                );
+                self.edits[i] = edit;
+            }
+        }
+        SetTimer(hwnd, 1, 700, None);
+        // тёмная рамка окна (Windows 10 2004+ / 11)
+        let value: u32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &value as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+
+    unsafe fn tick(&mut self) {
+        let scans = audio::scan_sessions(None, IGNORE);
+        for name in scans.keys() {
+            self.programs.insert(name.clone());
+        }
+        self.peaks = scans;
+        self.cfg = self.shared.config.lock().unwrap().clone();
+        self.status = self.shared.status.lock().unwrap().clone();
+        let _ = InvalidateRect(self.hwnd, None, false);
+    }
+
+    unsafe fn on_paint(&mut self, hwnd: HWND) {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        let mem = CreateCompatibleDC(hdc);
+        let bmp = CreateCompatibleBitmap(hdc, client.right.max(1), client.bottom.max(1));
+        let old = SelectObject(mem, HGDIOBJ(bmp.0));
+        self.paint(mem, client.right, client.bottom);
+        let _ = BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
+        let _ = DeleteDC(mem);
+        let _ = EndPaint(hwnd, &ps);
+    }
+
+    unsafe fn paint(&mut self, hdc: HDC, width: i32, height: i32) {
+        fill(hdc, &rc(0, 0, width, height), BG);
+
+        let player = Player::new(&self.cfg);
+        let connected = player.connected();
+        let hover = self.hover;
+        let pressed = self.pressed;
+        let is_hover = |h: Hit| hover == Some(h);
+        let is_press = |h: Hit| pressed == Some(h) && hover == Some(h);
+
+        // ----- шапка -----
+        fill(hdc, &rc(14, 14, 3, 18), ACCENT);
+        text(hdc, "AutoPause", &rc(24, 6, 150, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        if self.page == Page::Main {
+            let connect_bg = if is_press(Hit::Connect) {
+                ACCENT_PRESSED
+            } else if is_hover(Hit::Connect) {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(hdc, &RECT_CONNECT, "Подключить", connect_bg, WHITE, self.fonts.normal);
+            let check_bg = if is_press(Hit::Check) {
+                PRESSED_BG
+            } else if is_hover(Hit::Check) {
+                HOVER
+            } else {
+                INPUT
+            };
+            button(hdc, &RECT_CHECK, "Связь", check_bg, FG, self.fonts.normal);
+            // маленькая кнопка настроек (шестерёнка)
+            let gear_hot = is_hover(Hit::Settings) || is_press(Hit::Settings);
+            let gear_bg = if is_press(Hit::Settings) {
+                PRESSED_BG
+            } else if is_hover(Hit::Settings) {
+                HOVER
+            } else {
+                BG
+            };
+            if gear_hot {
+                round_rect(hdc, &RECT_SETTINGS, gear_bg, 5);
+            }
+            gear_icon(hdc, &RECT_SETTINGS, gear_bg, if gear_hot { WHITE } else { MUTED });
+        } else {
+            text_button(
+                hdc,
+                &RECT_BACK,
+                "Назад",
+                self.fonts.normal,
+                is_hover(Hit::Back),
+                is_press(Hit::Back),
+                false,
+            );
+        }
+
+        let conn_text = if connected {
+            match player.detail() {
+                Some(detail) => format!("● Подключено: {} ({})", player.label(), detail),
+                None => format!("● Подключено: {}", player.label()),
+            }
+        } else {
+            "● Не подключено".to_string()
+        };
+        text(
+            hdc,
+            &conn_text,
+            &rc(14, 42, 332, 18),
+            if connected { GREEN } else { ACCENT },
+            self.fonts.small_bold,
+            DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+
+        if self.page == Page::Main {
+        // ----- плеер -----
+        text(hdc, "Плеер", &rc(14, 66, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        dropdown(
+            hdc,
+            &RECT_PLAYER,
+            player.label(),
+            self.fonts.normal,
+            is_hover(Hit::Player),
+            is_press(Hit::Player),
+            self.menu == Some(MenuKind::Player),
+        );
+        checkbox(
+            hdc,
+            rc(258, 70, 14, 14),
+            self.cfg.enabled,
+            &rc(276, 66, 70, 26),
+            "Слежение",
+            &self.fonts,
+            is_hover(Hit::Enabled),
+            is_press(Hit::Enabled),
+        );
+
+        if self.cfg.player == "metrolist" || self.cfg.player == "ytmrs" {
+            text(hdc, "Метод", &rc(14, 100, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            dropdown(
+                hdc,
+                &RECT_METHOD,
+                method_label(&self.cfg),
+                self.fonts.normal,
+                is_hover(Hit::Method),
+                is_press(Hit::Method),
+                self.menu == Some(MenuKind::Method),
+            );
+        }
+
+        if !connected {
+            text(
+                hdc,
+                player.hint(),
+                &rc(14, 134, 332, 56),
+                MUTED,
+                self.fonts.small,
+                DT_WORDBREAK | DT_NOPREFIX,
+            );
+        }
+
+        // ----- программы -----
+        text(hdc, "ПРОГРАММЫ", &rc(14, 196, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        fill(hdc, &rc(14, 214, 332, 130), CARD);
+        frame_rect(hdc, &rc(14, 214, 332, 130), BORDER);
+
+        let total = self.programs.len();
+        let names: Vec<&String> = self.programs.iter().skip(self.scroll).take(ROWS_VISIBLE).collect();
+        for (i, name) in names.iter().enumerate() {
+            let y = LIST_TOP + i as i32 * ROW_H;
+            let index = self.scroll + i;
+            let row_hover = is_hover(Hit::Row(index));
+            let row_press = is_press(Hit::Row(index));
+            if row_hover || row_press {
+                fill(hdc, &rc(17, y, 310, ROW_H), if row_press { PRESSED_BG } else { HOVER });
+            }
+            let checked = self.cfg.monitored.iter().any(|m| m == *name);
+            let box_rect = rc(20, y + 3, 12, 12);
+            let (bg, border) = if checked {
+                if row_press {
+                    (ACCENT_PRESSED, ACCENT_PRESSED)
+                } else if row_hover {
+                    (ACCENT_HOVER, ACCENT_HOVER)
+                } else {
+                    (ACCENT, ACCENT)
+                }
+            } else if row_press {
+                (PRESSED_BG, MUTED)
+            } else if row_hover {
+                (HOVER, MUTED)
+            } else {
+                (INPUT, BORDER)
+            };
+            fill(hdc, &box_rect, bg);
+            frame_rect(hdc, &box_rect, border);
+            if checked {
+                check_mark(hdc, &box_rect);
+            }
+            text(
+                hdc,
+                name,
+                &rc(38, y, 232, 18),
+                FG,
+                self.fonts.normal,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            let peak = self.peaks.get(*name).copied().unwrap_or(0.0);
+            if peak > THRESHOLD {
+                text(
+                    hdc,
+                    "● звук",
+                    &rc(272, y, 54, 18),
+                    GREEN,
+                    self.fonts.small_bold,
+                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
+        }
+        if total > ROWS_VISIBLE {
+            fill(hdc, &rc(330, LIST_TOP, 4, 116), INPUT);
+            let track = 116.0f64;
+            let thumb = (track * ROWS_VISIBLE as f64 / total as f64).max(18.0);
+            let max_scroll = total - ROWS_VISIBLE;
+            let pos = if max_scroll > 0 {
+                (track - thumb) * (self.scroll as f64 / max_scroll as f64)
+            } else {
+                0.0
+            };
+            fill(hdc, &rc(330, LIST_TOP + pos as i32, 4, thumb as i32), MUTED);
+        }
+        text(
+            hdc,
+            "Программа появляется в списке после первого звука в ней.",
+            &rc(14, 346, 332, 14),
+            MUTED,
+            self.fonts.small,
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+
+        // ----- описание плеера -----
+        let (desc, phone_note, phone_ok, _url) = player_info(&self.cfg.player);
+        text(hdc, "О ПЛЕЕРЕ", &rc(14, 368, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        let card = rc(14, 386, 332, 116);
+        fill(hdc, &card, CARD);
+        frame_rect(hdc, &card, BORDER);
+        text(
+            hdc,
+            desc,
+            &rc(24, 394, 312, 58),
+            FG,
+            self.fonts.normal,
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+        text(
+            hdc,
+            phone_note,
+            &rc(24, 456, 170, 40),
+            if phone_ok { GREEN } else { MUTED },
+            if phone_ok { self.fonts.small_bold } else { self.fonts.small },
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+        let page_bg = if is_press(Hit::PlayerPage) {
+            PRESSED_BG
+        } else if is_hover(Hit::PlayerPage) {
+            HOVER
+        } else {
+            INPUT
+        };
+        button(
+            hdc,
+            &RECT_PLAYER_PAGE,
+            "Открыть на GitHub",
+            page_bg,
+            if is_hover(Hit::PlayerPage) { WHITE } else { FG },
+            self.fonts.normal,
+        );
+        } else {
+            // ----- страница «Настройки» -----
+            fill(hdc, &rc(14, 78, 3, 18), ACCENT);
+            text(hdc, "Настройки", &rc(24, 70, 220, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "Проверять каждые, сек", &rc(14, 112, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "Пауза через, сек", &rc(14, 144, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, "Продолжить через, сек", &rc(14, 176, 260, 22), FG, self.fonts.normal, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(
+                hdc,
+                "Чем реже проверка, тем меньше нагрузка.",
+                &rc(14, 206, 332, 14),
+                MUTED,
+                self.fonts.small,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            checkbox(
+                hdc,
+                rc(14, 240, 14, 14),
+                self.cfg.autostart,
+                &rc(32, 236, 280, 24),
+                "Запускать вместе с Windows",
+                &self.fonts,
+                is_hover(Hit::Autostart),
+                is_press(Hit::Autostart),
+            );
+            text(hdc, "О ПРОГРАММЕ", &rc(14, 292, 200, 14), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(
+                hdc,
+                "AutoPause — автопауза музыки, когда звук идёт из других программ. Лёгкая замена Python-версии на Rust.",
+                &rc(14, 314, 332, 46),
+                MUTED,
+                self.fonts.small,
+                DT_WORDBREAK | DT_NOPREFIX,
+            );
+            text(
+                hdc,
+                &format!("Версия {}", APP_VERSION),
+                &rc(14, 366, 200, 16),
+                MUTED,
+                self.fonts.small,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            let app_bg = if is_press(Hit::AppPage) {
+                PRESSED_BG
+            } else if is_hover(Hit::AppPage) {
+                HOVER
+            } else {
+                INPUT
+            };
+            button(
+                hdc,
+                &RECT_APP_LINK,
+                "Страница проекта на GitHub",
+                app_bg,
+                if is_hover(Hit::AppPage) { WHITE } else { FG },
+                self.fonts.normal,
+            );
+        }
+
+        text(
+            hdc,
+            &self.status,
+            &rc(14, 508, 332, 28),
+            MUTED,
+            self.fonts.small,
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+
+        // ----- выпадающее меню поверх всего -----
+        if let Some(kind) = self.menu {
+            let menu = menu_rect(kind);
+            fill(hdc, &menu, MENU_BG);
+            frame_rect(hdc, &menu, MENU_BORDER);
+            let current = match kind {
+                MenuKind::Player => self.cfg.player.clone(),
+                MenuKind::Method => {
+                    if self.cfg.player == "metrolist" {
+                        self.cfg.players.metrolist.method.clone()
+                    } else {
+                        self.cfg.players.ytmrs.method.clone()
+                    }
+                }
+            };
+            for (i, (key, label)) in menu_items(kind).iter().enumerate() {
+                let item = menu_item_rect(kind, i);
+                if is_press(Hit::MenuItem(i)) {
+                    fill(hdc, &item, MENU_PRESSED);
+                } else if is_hover(Hit::MenuItem(i)) {
+                    fill(hdc, &item, MENU_HOVER);
+                }
+                let selected = *key == current;
+                let text_rect = RECT {
+                    left: item.left + 10,
+                    top: item.top,
+                    right: item.right - 26,
+                    bottom: item.bottom,
+                };
+                text(
+                    hdc,
+                    label,
+                    &text_rect,
+                    if selected { WHITE } else { FG },
+                    self.fonts.normal,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                if selected {
+                    let dot = rc(item.right - 18, item.top + 10, 6, 6);
+                    let brush = CreateSolidBrush(ACCENT);
+                    let pen = CreatePen(PS_SOLID, 1, ACCENT);
+                    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+                    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+                    let _ = Ellipse(hdc, dot.left, dot.top, dot.right, dot.bottom);
+                    SelectObject(hdc, old_brush);
+                    SelectObject(hdc, old_pen);
+                    let _ = DeleteObject(HGDIOBJ(brush.0));
+                    let _ = DeleteObject(HGDIOBJ(pen.0));
+                }
+            }
+        }
+    }
+
+    unsafe fn hit(&self, rect: &RECT, x: i32, y: i32) -> bool {
+        x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+    }
+
+    unsafe fn hit_at(&self, x: i32, y: i32) -> Option<Hit> {
+        if let Some(kind) = self.menu {
+            for i in 0..menu_items(kind).len() {
+                if self.hit(&menu_item_rect(kind, i), x, y) {
+                    return Some(Hit::MenuItem(i));
+                }
+            }
+            return None;
+        }
+        if self.page == Page::Settings {
+            if self.hit(&RECT_BACK, x, y) {
+                return Some(Hit::Back);
+            }
+            if self.hit(&RECT_AUTOSTART, x, y) {
+                return Some(Hit::Autostart);
+            }
+            if self.hit(&RECT_APP_LINK, x, y) {
+                return Some(Hit::AppPage);
+            }
+            return None;
+        }
+        if self.hit(&RECT_SETTINGS, x, y) {
+            return Some(Hit::Settings);
+        }
+        if self.hit(&RECT_CONNECT, x, y) {
+            return Some(Hit::Connect);
+        }
+        if self.hit(&RECT_CHECK, x, y) {
+            return Some(Hit::Check);
+        }
+        if self.hit(&RECT_PLAYER, x, y) {
+            return Some(Hit::Player);
+        }
+        if (self.cfg.player == "metrolist" || self.cfg.player == "ytmrs")
+            && self.hit(&RECT_METHOD, x, y)
+        {
+            return Some(Hit::Method);
+        }
+        if self.hit(&RECT_ENABLED, x, y) {
+            return Some(Hit::Enabled);
+        }
+        if self.hit(&RECT_AUTOSTART, x, y) {
+            return Some(Hit::Autostart);
+        }
+        if self.hit(&RECT_LIST, x, y) {
+            let row = ((y - LIST_TOP) / ROW_H) as usize;
+            let index = self.scroll + row;
+            if index < self.programs.len() {
+                return Some(Hit::Row(index));
+            }
+        }
+        if self.hit(&RECT_PLAYER_PAGE, x, y) {
+            return Some(Hit::PlayerPage);
+        }
+        None
+    }
+
+    unsafe fn set_page(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        if self.page == Page::Settings {
+            for i in 0..3 {
+                let edit = self.edits[i];
+                if !edit.0.is_null() {
+                    self.on_edit_commit(edit);
+                }
+            }
+            for i in 0..3 {
+                let edit = self.edits[i];
+                if !edit.0.is_null() {
+                    let _ = ShowWindow(edit, SW_HIDE);
+                }
+            }
+        }
+        self.page = page;
+        if page == Page::Settings {
+            let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
+            let rects = [RECT_EDIT_POLL, RECT_EDIT_PAUSE, RECT_EDIT_RESUME];
+            for i in 0..3 {
+                let edit = self.edits[i];
+                if edit.0.is_null() {
+                    continue;
+                }
+                let text = wz(&fmt_num(values[i]));
+                let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+                let r = rects[i];
+                let _ = MoveWindow(edit, r.left, r.top, r.right - r.left, r.bottom - r.top, true);
+                let _ = ShowWindow(edit, SW_SHOW);
+            }
+        }
+        self.hover = None;
+        self.pressed = None;
+        self.close_menu();
+        self.redraw();
+    }
+
+    unsafe fn on_mouse_move(&mut self, lparam: LPARAM) {
+        if !self.tracking {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut tme);
+            self.tracking = true;
+        }
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        let new_hover = self.hit_at(x, y);
+        if new_hover != self.hover {
+            self.hover = new_hover;
+            self.redraw();
+        }
+    }
+
+    unsafe fn on_mouse_leave(&mut self) {
+        self.tracking = false;
+        if self.hover.is_some() {
+            self.hover = None;
+            self.redraw();
+        }
+    }
+
+    unsafe fn on_lbutton_down(&mut self, lparam: LPARAM) {
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        let hit = self.hit_at(x, y);
+        if self.menu.is_some() {
+            if let Some(h @ Hit::MenuItem(_)) = hit {
+                self.pressed = Some(h);
+            } else {
+                // клик мимо меню (в том числе по самой кнопке) — закрываем
+                self.close_menu();
+            }
+            self.redraw();
+            return;
+        }
+        self.pressed = hit;
+        self.redraw();
+    }
+
+    unsafe fn on_lbutton_up(&mut self, lparam: LPARAM) {
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        let hit = self.hit_at(x, y);
+        let pressed = self.pressed.take();
+        if self.menu.is_some() {
+            if let (Some(Hit::MenuItem(i)), Some(Hit::MenuItem(j))) = (pressed, hit) {
+                if i == j {
+                    self.apply_menu_item(i);
+                }
+            }
+            self.close_menu();
+            self.redraw();
+            return;
+        }
+        if let (Some(p), Some(h)) = (pressed, hit) {
+            if p == h {
+                self.activate(h);
+            }
+        }
+        self.redraw();
+    }
+
+    unsafe fn activate(&mut self, hit: Hit) {
+        match hit {
+            Hit::Connect => self.start_connect(),
+            Hit::Check => self.start_check(),
+            Hit::Player => self.open_menu(MenuKind::Player),
+            Hit::Method => self.open_menu(MenuKind::Method),
+            Hit::Enabled => {
+                let mut cfg = self.shared.config.lock().unwrap();
+                cfg.enabled = !cfg.enabled;
+                let _ = config::save(&cfg);
+                self.cfg = cfg.clone();
+            }
+            Hit::Autostart => {
+                let mut cfg = self.shared.config.lock().unwrap();
+                cfg.autostart = !cfg.autostart;
+                let _ = crate::autostart::set(cfg.autostart);
+                let _ = config::save(&cfg);
+                self.cfg = cfg.clone();
+            }
+            Hit::Row(index) => {
+                if let Some(name) = self.programs.iter().nth(index).cloned() {
+                    let mut cfg = self.shared.config.lock().unwrap();
+                    if let Some(pos) = cfg.monitored.iter().position(|n| *n == name) {
+                        cfg.monitored.remove(pos);
+                    } else {
+                        cfg.monitored.push(name);
+                    }
+                    let _ = config::save(&cfg);
+                    self.cfg = cfg.clone();
+                }
+            }
+            Hit::Settings => self.set_page(Page::Settings),
+            Hit::Back => self.set_page(Page::Main),
+            Hit::PlayerPage => {
+                let (_, _, _, url) = player_info(&self.cfg.player);
+                open_url(self.hwnd, url);
+            }
+            Hit::AppPage => open_url(self.hwnd, APP_REPO_URL),
+            Hit::MenuItem(_) => {}
+        }
+    }
+
+    unsafe fn open_menu(&mut self, kind: MenuKind) {
+        if self.menu == Some(kind) {
+            self.close_menu();
+            return;
+        }
+        self.menu = Some(kind);
+        self.pressed = None;
+        self.hover = None;
+        let _ = SetCapture(self.hwnd);
+        self.redraw();
+    }
+
+    unsafe fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            let _ = ReleaseCapture();
+            self.pressed = None;
+            self.hover = None;
+        }
+    }
+
+    unsafe fn apply_menu_item(&mut self, index: usize) {
+        let Some(kind) = self.menu else {
+            return;
+        };
+        let Some((key, _)) = menu_items(kind).get(index).copied() else {
+            return;
+        };
+        let mut cfg = self.shared.config.lock().unwrap();
+        match kind {
+            MenuKind::Player => {
+                cfg.player = key.to_string();
+                self.shared.status.lock().unwrap().clear();
+            }
+            MenuKind::Method => {
+                if cfg.player == "metrolist" {
+                    cfg.players.metrolist.method = key.to_string();
+                } else {
+                    cfg.players.ytmrs.method = key.to_string();
+                }
+            }
+        }
+        let _ = config::save(&cfg);
+        self.cfg = cfg.clone();
+    }
+
+    unsafe fn redraw(&self) {
+        let _ = InvalidateRect(self.hwnd, None, false);
+        let _ = UpdateWindow(self.hwnd);
+    }
+
+    unsafe fn on_wheel(&mut self, wparam: WPARAM, lparam: LPARAM) {
+        let total = self.programs.len();
+        if total <= ROWS_VISIBLE {
+            return;
+        }
+        // координаты экрана -> клиентские, чтобы прокрутка работала только над списком
+        let mut pt = POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        let _ = ScreenToClient(self.hwnd, &mut pt);
+        if !self.hit(&RECT_LIST, pt.x, pt.y) {
+            return;
+        }
+        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        if delta >= 0 {
+            self.scroll = self.scroll.saturating_sub(2);
+        } else {
+            self.scroll = (self.scroll + 2).min(total - ROWS_VISIBLE);
+        }
+    }
+
+    unsafe fn on_edit_commit(&mut self, child: HWND) {
+        let mut buf = [0u16; 64];
+        let n = GetWindowTextW(child, &mut buf);
+        let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let (field, default, lo, hi) = if child.0 == self.edits[0].0 {
+            (0, 0.5, 0.2, 5.0)
+        } else if child.0 == self.edits[1].0 {
+            (1, 1.0, 0.0, 10.0)
+        } else {
+            (2, 2.5, 0.0, 30.0)
+        };
+        let value = config::parse_num(&text, default, lo, hi);
+        {
+            let mut cfg = self.shared.config.lock().unwrap();
+            match field {
+                0 => cfg.poll = value,
+                1 => cfg.pause_delay = value,
+                _ => cfg.resume_delay = value,
+            }
+            let _ = config::save(&cfg);
+            self.cfg = cfg.clone();
+        }
+        let norm = wz(&fmt_num(value));
+        let _ = SetWindowTextW(child, PCWSTR(norm.as_ptr()));
+    }
+
+    fn start_connect(&self) {
+        let shared = self.shared.clone();
+        shared.status.lock().unwrap().clear();
+        std::thread::spawn(move || {
+            smtc::init_thread();
+            let cfg = shared.config.lock().unwrap().clone();
+            let mut player = Player::new(&cfg);
+            let say_shared = shared.clone();
+            let say = move |text: &str| {
+                *say_shared.status.lock().unwrap() = text.to_string();
+            };
+            match player.connect(&say) {
+                Ok(()) => {
+                    let mut cfg = shared.config.lock().unwrap();
+                    player.apply(&mut cfg);
+                    let _ = config::save(&cfg);
+                    drop(cfg);
+                    shared.status.lock().unwrap().clear();
+                }
+                Err(message) => {
+                    *shared.status.lock().unwrap() = message;
+                }
+            }
+        });
+    }
+
+    fn start_check(&self) {
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            smtc::init_thread();
+            let cfg = shared.config.lock().unwrap().clone();
+            let player = Player::new(&cfg);
+            let text = if !player.connected() {
+                "Сначала нажмите «Подключить».".to_string()
+            } else {
+                player.check()
+            };
+            *shared.status.lock().unwrap() = text;
+        });
+    }
+
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.fonts.title.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.normal.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.small.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.small_bold.0));
+            let _ = DeleteObject(HGDIOBJ(self.brush_input.0));
+        }
+    }
+}
+
+unsafe fn make_icon() -> HICON {
+    // иконка встроена в exe как ресурс (app.rc + build.rs) — её же видно в проводнике
+    let module = GetModuleHandleW(None).unwrap_or_default();
+    LoadIconW(HINSTANCE(module.0), PCWSTR(1 as *const u16))
+        .unwrap_or_else(|_| HICON(std::ptr::null_mut()))
+}
+
+unsafe extern "system" fn main_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = lparam.0 as *const CREATESTRUCTW;
+        let ptr = (*create).lpCreateParams;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Ui;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ui = &mut *ptr;
+    match msg {
+        WM_CREATE => {
+            ui.setup(hwnd);
+            LRESULT(0)
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
+            SetBkColor(hdc, INPUT);
+            SetTextColor(hdc, FG);
+            LRESULT(ui.brush_input.0 as isize)
+        }
+        WM_TIMER if wparam.0 == 1 => {
+            ui.tick();
+            LRESULT(0)
+        }
+        WM_APP_REFRESH => {
+            ui.tick();
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            ui.on_paint(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            ui.on_lbutton_down(lparam);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            ui.on_lbutton_up(lparam);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            ui.on_mouse_move(lparam);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            ui.on_mouse_leave();
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if wparam.0 as u16 == VK_ESCAPE.0 {
+                ui.close_menu();
+                ui.redraw();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            ui.on_wheel(wparam, lparam);
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            let child = HWND(lparam.0 as *mut core::ffi::c_void);
+            if code == 0x0200 && ui.edits.iter().any(|e| e.0 == child.0) {
+                // EN_KILLFOCUS: поле потеряло фокус — сохранить значение
+                ui.on_edit_commit(child);
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            ui.close_menu();
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            ui.close_menu();
+            let _ = KillTimer(hwnd, 1);
+            ui.shared.window_open.store(false, Ordering::Relaxed);
+            MAIN_HWND.store(0, Ordering::Relaxed);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            let boxed = Box::from_raw(ptr);
+            drop(boxed);
+            result
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn open_window() {
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let existing = MAIN_HWND.load(Ordering::Relaxed);
+    if existing != 0 {
+        let hwnd = HWND(existing as *mut core::ffi::c_void);
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+        return;
+    }
+
+    let cfg = shared.config.lock().unwrap().clone();
+    let ui = Box::new(Ui::new(shared.clone(), cfg));
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: WW,
+        bottom: WH,
+    };
+    let _ = AdjustWindowRectEx(&mut rect, style, false, WINDOW_EX_STYLE(0));
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let screen_w = GetSystemMetrics(SM_CXSCREEN);
+    let screen_h = GetSystemMetrics(SM_CYSCREEN);
+    let x = (screen_w - width) / 2;
+    let y = (screen_h - height) / 2;
+    let module = GetModuleHandleW(None).unwrap_or_default();
+    let instance = HINSTANCE(module.0);
+    let ptr = Box::into_raw(ui) as *const core::ffi::c_void;
+    match CreateWindowExW(
+        WINDOW_EX_STYLE(0),
+        w!("AutoPauseMainWnd"),
+        w!("YTMD AutoPause"),
+        style,
+        x,
+        y,
+        width,
+        height,
+        HWND(std::ptr::null_mut()),
+        HMENU(std::ptr::null_mut()),
+        instance,
+        Some(ptr),
+    ) {
+        Ok(hwnd) => {
+            MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+            shared.window_open.store(true, Ordering::Relaxed);
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            // тёмная рамка окна: атрибут 20, на старых сборках Windows 10 — 19
+            let dark: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE(20),
+                &dark as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE(19),
+                &dark as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = UpdateWindow(hwnd);
+        }
+        Err(_) => {
+            let _ = Box::from_raw(ptr as *mut Ui);
+        }
+    }
+}
+
+unsafe fn show_tray_menu(hwnd: HWND) {
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let enabled = shared.config.lock().unwrap().enabled;
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+    let open = wz("Открыть окно");
+    let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(open.as_ptr()));
+    let toggle_text = if enabled {
+        "Слежение: включено"
+    } else {
+        "Слежение: выключено"
+    };
+    let toggle = wz(toggle_text);
+    let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(toggle.as_ptr()));
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let quit = wz("Выход");
+    let _ = AppendMenuW(menu, MF_STRING, 3, PCWSTR(quit.as_ptr()));
+
+    let mut pt = POINT { x: 0, y: 0 };
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let command = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        None,
+    )
+    .0 as usize;
+    let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+    let _ = DestroyMenu(menu);
+
+    match command {
+        1 => open_window(),
+        2 => {
+            let mut cfg = shared.config.lock().unwrap();
+            cfg.enabled = !cfg.enabled;
+            let _ = config::save(&cfg);
+            drop(cfg);
+            let main = MAIN_HWND.load(Ordering::Relaxed);
+            if main != 0 {
+                let _ = PostMessageW(
+                    HWND(main as *mut core::ffi::c_void),
+                    WM_APP_REFRESH,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+        3 => {
+            shared.stop.store(true, Ordering::Relaxed);
+            PostQuitMessage(0);
+        }
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn tray_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_APP_TRAY => {
+            let event = (lparam.0 as u32) & 0xFFFF;
+            if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                open_window();
+            } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
+                show_tray_menu(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_APP_SHOW => {
+            open_window();
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn add_tray_icon(hwnd: HWND) {
+    let icon = make_icon();
+    TRAY_ICON.store(icon.0 as isize, Ordering::Relaxed);
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_UID,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: WM_APP_TRAY,
+        hIcon: icon,
+        ..Default::default()
+    };
+    for (i, ch) in APP_NAME.encode_utf16().take(127).enumerate() {
+        data.szTip[i] = ch;
+    }
+    let _ = Shell_NotifyIconW(NIM_ADD, &data);
+}
+
+unsafe fn remove_tray_icon(hwnd: HWND) {
+    let data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_UID,
+        ..Default::default()
+    };
+    let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+/// Запуск: регистрирует классы, создаёт трей, поднимает рабочий поток и крутит цикл сообщений.
+pub fn run(shared: Arc<Shared>, show_window: bool) -> i32 {
+    let _ = SHARED.set(shared.clone());
+    crate::sysutil::lower_priority();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        let instance = HINSTANCE(module.0);
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        let window_icon = make_icon();
+
+        let tray_class = WNDCLASSW {
+            style: WNDCLASS_STYLES(0),
+            lpfnWndProc: Some(tray_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: HICON(std::ptr::null_mut()),
+            hCursor: cursor,
+            hbrBackground: HBRUSH(std::ptr::null_mut()),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: w!("AutoPauseTrayWnd"),
+        };
+        RegisterClassW(&tray_class);
+
+        let main_class = WNDCLASSW {
+            style: WNDCLASS_STYLES(0),
+            lpfnWndProc: Some(main_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: window_icon,
+            hCursor: cursor,
+            hbrBackground: HBRUSH(std::ptr::null_mut()),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: w!("AutoPauseMainWnd"),
+        };
+        RegisterClassW(&main_class);
+
+        let tray = match CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("AutoPauseTrayWnd"),
+            w!("AutoPause Tray"),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            HWND(std::ptr::null_mut()),
+            HMENU(std::ptr::null_mut()),
+            instance,
+            None,
+        ) {
+            Ok(hwnd) => hwnd,
+            Err(_) => HWND(std::ptr::null_mut()),
+        };
+        if !tray.0.is_null() {
+            add_tray_icon(tray);
+        }
+
+        let worker_shared = shared.clone();
+        let worker = std::thread::spawn(move || crate::worker::run(worker_shared));
+
+        if show_window {
+            open_window();
+        }
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        if !tray.0.is_null() {
+            remove_tray_icon(tray);
+            let _ = DestroyWindow(tray);
+        }
+        let _ = worker.join();
+        0
+    }
+}
+
