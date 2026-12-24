@@ -12,7 +12,7 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 
 - Monitors sound from selected apps via WASAPI and highlights the app that is currently making sound.
 - Pauses and resumes the selected music player. Music is paused only when the player is actually playing, and resumed after the monitored apps go quiet.
-- 14 supported players: YouTube Music Desktop, Pear Desktop, Metrolist Desktop and ytm-rs (Aeri), plus Spotify, Yandex Music, Apple Music, VK Music, Deezer, TIDAL, Amazon Music, YouTube Music (th-ch), Spotube and psst.
+- 14 supported players — see [Players](#players) below.
 - For Windows media apps you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
 - Interface languages: Russian and English — switch with the RU / EN buttons in the footer of the Players page.
 - The main window has everything at hand: the player picker, pause method, the "Monitoring" toggle, monitored programs, and poll / pause / resume delay fields (arrow buttons ±0.5 s, mouse wheel ±0.1 s), plus autostart.
