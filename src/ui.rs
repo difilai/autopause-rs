@@ -31,6 +31,7 @@ const WW: i32 = 360;
 const WH: i32 = 580;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_REPO_URL: &str = "https://github.com/difilai/autopause-rs";
+const APP_IDEA_URL: &str = "https://github.com/difilai/autopause-rs/issues/new?template=idea.yml";
 const ROW_H: i32 = 20;
 const ROWS_VISIBLE: usize = 6;
 const LIST_TOP: i32 = 228;
@@ -102,7 +103,8 @@ const RECT_EDIT_PAUSE: RECT = RECT { left: 284, top: 426, right: 322, bottom: 45
 const RECT_EDIT_RESUME: RECT = RECT { left: 284, top: 454, right: 322, bottom: 478 };
 const RECT_SETTINGS: RECT = RECT { left: 316, top: 10, right: 346, bottom: 36 };
 const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
-const RECT_APP_LINK: RECT = RECT { left: 14, top: 526, right: 234, bottom: 556 };
+const RECT_APP_LINK: RECT = RECT { left: 14, top: 526, right: 190, bottom: 556 };
+const RECT_IDEA_LINK: RECT = RECT { left: 198, top: 526, right: 346, bottom: 556 };
 
 // поля задержек: стрелки-степперы шагают на 0.5 с, колесо — на 0.1 с
 const STEP_TOP: i32 = 398;
@@ -418,6 +420,7 @@ enum Hit {
     Settings,
     Back,
     AppLink,
+    IdeaLink,
     PlayerLink(usize),
     Step(usize, bool),
 }
@@ -1096,9 +1099,24 @@ impl Ui {
             button(
                 hdc,
                 &RECT_APP_LINK,
-                "Страница проекта на GitHub",
+                "Проект на GitHub",
                 app_bg,
                 if is_hover(Hit::AppLink) { WHITE } else { FG },
+                self.fonts.normal,
+            );
+            let idea_bg = if is_press(Hit::IdeaLink) {
+                ACCENT_PRESSED
+            } else if is_hover(Hit::IdeaLink) {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(
+                hdc,
+                &RECT_IDEA_LINK,
+                "Предложить идею",
+                idea_bg,
+                WHITE,
                 self.fonts.normal,
             );
         }
@@ -1180,6 +1198,9 @@ impl Ui {
             }
             if self.hit(&RECT_APP_LINK, x, y) {
                 return Some(Hit::AppLink);
+            }
+            if self.hit(&RECT_IDEA_LINK, x, y) {
+                return Some(Hit::IdeaLink);
             }
             return None;
         }
@@ -1363,6 +1384,7 @@ impl Ui {
             Hit::Settings => self.set_page(Page::Settings),
             Hit::Back => self.set_page(Page::Main),
             Hit::AppLink => open_url(self.hwnd, APP_REPO_URL),
+            Hit::IdeaLink => open_url(self.hwnd, APP_IDEA_URL),
             Hit::PlayerLink(index) => {
                 if let Some(key) = PLAYER_KEYS.get(index) {
                     let (_, _, _, url) = player_info(key);

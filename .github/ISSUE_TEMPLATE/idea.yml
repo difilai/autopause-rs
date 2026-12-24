@@ -1,0 +1,52 @@
+name: Idea or suggestion
+description: Suggest an improvement or a new music player for AutoPause
+title: "[Idea] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping make AutoPause better! You can write in English or Russian.
+
+        Please describe one idea per issue and keep it focused.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What would you like to add or change?
+      placeholder: Describe your idea...
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Why is it useful?
+      description: What problem does it solve, or what would become more convenient?
+    validations:
+      required: true
+  - type: input
+    id: player
+    attributes:
+      label: Player or service (optional)
+      description: If the idea is about a new player, name it and add a link to its official page.
+      placeholder: "Example: Yandex Music, Spotify, SoundCloud..."
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where do you use AutoPause?
+      options:
+        - Windows 11
+        - Windows 10
+        - Other / not sure
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and did not find the same idea.
+          required: true
+        - label: This idea is about AutoPause, not a bug in a third-party player.
+          required: true

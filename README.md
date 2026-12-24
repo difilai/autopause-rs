@@ -1,70 +1,79 @@
 # AutoPause
 
-**AutoPause** — лёгкая утилита для Windows, которая ставит музыку на паузу, когда в другой программе (браузер, игра, звонок) появляется звук, и возобновляет её после тишины.
+**English** | [Русский](README.ru.md)
 
-Это версия на Rust: один небольшой exe (~600 КБ), без Python и Electron. В фоне занимает около 3–4 МБ памяти и почти не нагружает процессор. Формат настроек совместим с исходной Python-версией.
+**AutoPause** is a lightweight Windows utility that pauses your music when another app starts making sound (a browser, a game, a call) and resumes it when things go quiet.
 
-![Главное окно](docs/screenshot-main.png)
+This is the Rust version: one small exe (~600 KB), no Python and no Electron. It uses about 3–4 MB of RAM in the background and barely touches the CPU. The settings format is compatible with the original Python version.
 
-## Возможности
+![Main window](docs/screenshot-main.png)
 
-- Слежение за звуком выбранных программ через WASAPI; в списке видно, какая программа сейчас звучит.
-- Пауза и автоматическое продолжение выбранного плеера. Музыка ставится на паузу, только если плеер действительно играет; после тишины воспроизведение возобновляется.
-- Четыре плеера: YouTube Music Desktop, Pear Desktop, Metrolist и ytm-rs (сейчас называется Aeri).
-- У Metrolist и ytm-rs можно выбрать способ: пауза через медиа-кнопки Windows или приглушение звука процесса.
-- На главном экране — всё для работы: выбор плеера, способ, «Слежение», список программ, задержки проверки/паузы/продолжения (стрелки ±0,5 с, колесо мыши ±0,1 с) и автозапуск.
-- Кнопка-шестерёнка открывает справочник «Плееры»: описание каждого плеера, пометка о телефоне, ссылка GitHub и «О программе».
-- Автозапуск вместе с Windows, значок в трее, один экземпляр программы, тёмный интерфейс.
+## Features
 
-![Страница «Плееры»](docs/screenshot-player.png)
+- Monitors sound from selected apps via WASAPI and highlights the app that is currently making sound.
+- Pauses and resumes the selected music player. Music is paused only when the player is actually playing, and resumed after the monitored apps go quiet.
+- Four supported players: YouTube Music Desktop, Pear Desktop, Metrolist and ytm-rs (now called Aeri).
+- For Metrolist and ytm-rs you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
+- The main window has everything at hand: the player picker, pause method, the "Monitoring" toggle, monitored programs, and poll / pause / resume delay fields (arrow buttons ±0.5 s, mouse wheel ±0.1 s), plus autostart.
+- The gear button opens the "Players" reference page: a card for each player, phone availability, a GitHub link, and an "About" block with a "Suggest an idea" button.
+- Autostart with Windows, tray icon, single instance, dark interface. The app interface is currently in Russian.
 
-## Плееры
+![Players page](docs/screenshot-player.png)
 
-| Плеер | Почему выбрать | Телефон | Официальная страница |
+## Players
+
+| Player | Why choose it | Mobile | Official page |
 | --- | --- | --- | --- |
-| YouTube Music Desktop | Максимум возможностей: плагины, темы, горячие клавиши, Discord, Last.fm и Companion Server для сторонних приложений. | Только ПК | https://github.com/ytmdesktop/ytmdesktop |
-| Pear Desktop | Богатые встроенные плагины: SponsorBlock, эквалайзер, скачивание треков, синхронизированные тексты и много тем. | Только ПК | https://github.com/pear-devs/pear-desktop |
-| Metrolist | Красивый клиент в стиле Material Design без рекламы: один и тот же плеер на компьютере и телефоне. | Android и iOS | https://github.com/MetrolistGroup/Metrolist |
-| ytm-rs (Aeri) | Написан на Rust, без Electron: самый лёгкий — в разы меньше памяти и энергии, чем у браузерных клиентов. | Только ПК | https://github.com/grapedjuice/ytm-rs |
+| YouTube Music Desktop | The most features: plugins, themes, hotkeys, Discord, Last.fm and a Companion Server for third-party apps. | PC only | https://github.com/ytmdesktop/ytmdesktop |
+| Pear Desktop | A rich set of built-in plugins: SponsorBlock, equalizer, track downloading, synced lyrics and many themes. | PC only | https://github.com/pear-devs/pear-desktop |
+| Metrolist | A clean Material Design client without ads: the same player on your PC and phone. | Android and iOS | https://github.com/MetrolistGroup/Metrolist |
+| ytm-rs (Aeri) | Written in Rust, no Electron: the lightest option, using far less memory and energy than browser-based clients. | PC only | https://github.com/grapedjuice/ytm-rs |
 
-## Установка
+## Ideas and suggestions
 
-1. Скачайте `YTMD.AutoPause.exe` со страницы [Releases](../../releases).
-2. Запустите файл. Приложение появится в системном трее; окно открывается из меню значка.
-3. При желании включите «Запускать вместе с Windows» на странице «Настройки».
+Have an idea for a feature or a new player? [Submit an idea](https://github.com/difilai/autopause-rs/issues/new?template=idea.yml) — it opens a short issue form. You can write in English or Russian.
 
-Exe не подписан, поэтому Windows SmartScreen может предупредить при первом запуске — это обычное дело для программ с открытым исходным кодом без цифровой подписи.
+All suggestions are public in [Issues](https://github.com/difilai/autopause-rs/issues), where they can be discussed. The same form is available from the "Предложить идею" button at the bottom of the "Плееры" page in the app.
 
-## Сборка
+## Installation
 
-Нужны [Rust](https://rustup.rs/) и Visual Studio Build Tools с C++ (MSVC) и Windows SDK.
+1. Download `YTMD.AutoPause.exe` from [Releases](https://github.com/difilai/autopause-rs/releases).
+2. Run the file. The app appears in the system tray; the window opens from the tray icon menu.
+3. Optionally enable "Launch with Windows" ("Запускать вместе с Windows") on the main screen.
+
+The exe is unsigned, so Windows SmartScreen may warn you on first launch — this is normal for open-source software without a code-signing certificate.
+
+## Building
+
+You need [Rust](https://rustup.rs/) and Visual Studio Build Tools with C++ (MSVC) and the Windows SDK.
 
 ```powershell
 cargo build --release
 ```
 
-Готовый файл: `target\release\autopause.exe`.
+The result is `target\release\autopause.exe`.
 
-## Настройки и данные
+## Settings and data
 
-- Настройки: `%APPDATA%\YTMD AutoPause\config.json` (формат совместим с Python-версией).
-- Автозапуск: значение `YTMD AutoPause` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-- Лог ошибок (если случится): `%APPDATA%\YTMD AutoPause\crash.log`.
+- Settings: `%APPDATA%\YTMD AutoPause\config.json` (format compatible with the Python version).
+- Autostart: a value named `YTMD AutoPause` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- Error log (if something goes wrong): `%APPDATA%\YTMD AutoPause\crash.log`.
 
-## Структура
+## Project structure
 
-- `src/main.rs` — запуск, один экземпляр, автозапуск;
-- `src/ui.rs` — окно, страницы «главная»/«Настройки», трей;
-- `src/worker.rs` — цикл слежения и пауза/продолжение;
-- `src/audio.rs` — сессии звука Windows (WASAPI);
-- `src/smtc.rs` — медиа-кнопки Windows (SMTC);
-- `src/players.rs` — работа с плеерами;
-- `src/config.rs` — настройки;
-- `src/autostart.rs` — реестр;
-- `src/sysutil.rs` — приоритет процесса и очистка рабочего набора;
-- `app.rc`, `build.rs`, `icon.ico` — иконка exe;
-- `docs/` — скриншоты.
+- `src/main.rs` — startup, single instance, autostart;
+- `src/ui.rs` — window, main page, settings page, tray;
+- `src/worker.rs` — monitoring loop and pause/resume logic;
+- `src/audio.rs` — Windows audio sessions (WASAPI);
+- `src/smtc.rs` — Windows media controls (SMTC);
+- `src/players.rs` — player integrations;
+- `src/config.rs` — settings;
+- `src/autostart.rs` — registry;
+- `src/sysutil.rs` — process priority and working-set trimming;
+- `app.rc`, `build.rs`, `icon.ico` — application icon and Windows resources;
+- `.github/ISSUE_TEMPLATE/` — issue forms for ideas and suggestions;
+- `docs/` — screenshots.
 
-## Лицензия
+## License
 
-[MIT](LICENSE). Проект не связан с Google, YouTube и перечисленными плеерами; названия и товарные знаки принадлежат их владельцам.
+[MIT](LICENSE). Not affiliated with Google, YouTube or the listed players; all names and trademarks belong to their respective owners.
