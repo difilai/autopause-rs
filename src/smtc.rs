@@ -14,7 +14,16 @@ pub fn init_thread() {
     }
 }
 
-fn find(app_id_lower: &str) -> Option<Session> {
+fn find(app_id_spec: &str) -> Option<Session> {
+    let needles: Vec<String> = app_id_spec
+        .split('|')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_lowercase())
+        .collect();
+    if needles.is_empty() {
+        return None;
+    }
     let manager = Manager::RequestAsync().ok()?.get().ok()?;
     let sessions = manager.GetSessions().ok()?;
     let count = sessions.Size().ok()?;
@@ -26,7 +35,7 @@ fn find(app_id_lower: &str) -> Option<Session> {
             continue;
         };
         let id = String::from_utf16_lossy(id.as_wide()).to_lowercase();
-        if id.contains(app_id_lower) {
+        if needles.iter().any(|needle| id.contains(needle.as_str())) {
             return Some(session);
         }
     }

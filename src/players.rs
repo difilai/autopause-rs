@@ -1,25 +1,12 @@
 //! Плееры и их API — порт Python-версии (YTMD, Pear, Metrolist, ytm-rs).
 
 use crate::audio;
+use crate::catalog::{self, PlayerDef};
 use crate::config::{Config, PearCfg, SmtcCfg, YtmdCfg};
+use crate::i18n::{pick, Lang};
 use crate::smtc;
 use serde_json::{json, Value};
 use std::time::Duration;
-
-pub const YTMD_LABEL: &str = "YouTube Music Desktop";
-pub const PEAR_LABEL: &str = "Pear Desktop";
-pub const METROLIST_LABEL: &str = "Metrolist Desktop";
-pub const YTMRS_LABEL: &str = "ytm-rs";
-
-pub const YTMD_HINT: &str = "В YouTube Music Desktop: Settings → Integrations → включите Companion server. Перед нажатием «Подключить» включите «Enable companion authorization».";
-pub const PEAR_HINT: &str = "В Pear Desktop: Plugins → API Server → включить (после включения перезапустите Pear). Затем нажмите «Подключить» и разрешите доступ в окне Pear.";
-pub const METROLIST_HINT: &str = "Запустите Metrolist и включите любую песню, затем нажмите «Подключить»: программа найдёт его в медиа Windows (пауза) или по звуку (приглушение).";
-pub const YTMRS_HINT: &str = "Запустите ytm-rs и включите любую песню, затем нажмите «Подключить»: программа найдёт его в медиа Windows (пауза) или по звуку (приглушение).";
-
-const YTMD_NO_LINK: &str = "Нет связи. Запущено ли приложение и включён ли Companion server?";
-const PEAR_NO_LINK: &str = "Нет связи. Запущен ли Pear и включён ли плагин API Server?";
-const METROLIST_NO_LINK: &str = "Metrolist не найден. Запустите его и включите песню.";
-const YTMRS_NO_LINK: &str = "ytm-rs не найден. Запустите его и включите песню.";
 
 const APP_ID: &str = "ytmdautopausegui";
 
@@ -114,23 +101,48 @@ impl Ytmd {
         self.command("play");
     }
 
-    pub fn check(&self) -> String {
+    pub fn check(&self, lang: Lang) -> String {
         match http("GET", &self.url("/state"), &self.headers(), None, 5) {
-            Ok((401 | 403, _)) => "Нет доступа. Нажмите «Подключить» заново.".to_string(),
+            Ok((401 | 403, _)) => pick(
+                lang,
+                "Нет доступа. Нажмите «Подключить» заново.",
+                "No access. Click “Connect” again.",
+            )
+            .to_string(),
             Ok((status, Some(js))) if status == 200 => {
                 let playing = track_playing(&js);
+                let state = if playing {
+                    pick(lang, "играет.", "is playing.")
+                } else {
+                    pick(lang, "на паузе.", "is paused.")
+                };
                 format!(
-                    "Связь есть: музыка {}",
-                    if playing { "играет." } else { "на паузе." }
+                    "{} {state}",
+                    pick(lang, "Связь есть: музыка", "Connection OK: music")
                 )
             }
-            Ok((status, _)) => format!("Приложение ответило ошибкой {status}."),
-            Err(_) => YTMD_NO_LINK.to_string(),
+            Ok((status, _)) => {
+                if lang == Lang::En {
+                    format!("The app responded with error {status}.")
+                } else {
+                    format!("Приложение ответило ошибкой {status}.")
+                }
+            }
+            Err(_) => pick(
+                lang,
+                "Нет связи. Запущено ли приложение и включён ли Companion server?",
+                "No connection. Is the app running and the Companion server enabled?",
+            )
+            .to_string(),
         }
     }
 
-    pub fn connect(&mut self, say: &dyn Fn(&str)) -> Result<(), String> {
-        say("Включите «Enable companion authorization» в приложении...");
+    pub fn connect(&mut self, say: &dyn Fn(&str), lang: Lang) -> Result<(), String> {
+        say(pick(
+            lang,
+            "Включите «Enable companion authorization» в приложении...",
+            "Turn on “Enable companion authorization” in the app...",
+        ));
         let app = json!({
             "appId": APP_ID,
             "appName": "YTMD AutoPause",
@@ -143,18 +155,31 @@ impl Ytmd {
             Some(&app),
             40,
         )
-        .map_err(|_| YTMD_NO_LINK.to_string())?;
+        .map_err(|_| {
+            pick(
+                lang,
+                "Нет связи. Запущено ли приложение и включён ли Companion server?",
+                "No connection. Is the app running and the Companion server enabled?",
+            )
+            .to_string()
+        })?;
         let code = body.as_ref().and_then(|js| js.get("code")).cloned();
         let Some(code) = code else {
-            return Err(format!("Не удалось получить код (ответ {status})."));
+            return Err(if lang == Lang::En {
+                format!("Could not get a code (response {status}).")
+            } else {
+                format!("Не удалось получить код (ответ {status}).")
+            });
         };
         let code_text = match &code {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        say(&format!(
-            "Код {code_text}: подтвердите запрос в окне YouTube Music Desktop (30 секунд)"
-        ));
+        say(&if lang == Lang::En {
+            format!("Code {code_text}: confirm the request in the YouTube Music Desktop window (30 seconds)")
+        } else {
+            format!("Код {code_text}: подтвердите запрос в окне YouTube Music Desktop (30 секунд)")
+        });
         let (status, body) = http(
             "POST",
             &self.url("/auth/request"),
@@ -162,16 +187,25 @@ impl Ytmd {
             Some(&json!({ "appId": APP_ID, "code": code })),
             40,
         )
-        .map_err(|_| YTMD_NO_LINK.to_string())?;
+        .map_err(|_| {
+            pick(
+                lang,
+                "Нет связи. Запущено ли приложение и включён ли Companion server?",
+                "No connection. Is the app running and the Companion server enabled?",
+            )
+            .to_string()
+        })?;
         let token = body
             .as_ref()
             .and_then(|js| js.get("token"))
             .and_then(|value| value.as_str())
             .map(|text| text.to_string());
         let Some(token) = token else {
-            return Err(format!(
-                "Токен не получен (ответ {status}). Запрос отклонён или истекло время."
-            ));
+            return Err(if lang == Lang::En {
+                format!("No token received (response {status}). The request was declined or timed out.")
+            } else {
+                format!("Токен не получен (ответ {status}). Запрос отклонён или истекло время.")
+            });
         };
         self.cfg.token = token;
         Ok(())
@@ -218,26 +252,52 @@ impl Pear {
         self.post("/api/v1/play");
     }
 
-    pub fn check(&self) -> String {
+    pub fn check(&self, lang: Lang) -> String {
         match http("GET", &self.url("/api/v1/song"), &self.headers(), None, 5) {
-            Ok((401 | 403, _)) => "Нет доступа. Нажмите «Подключить» заново.".to_string(),
-            Ok((204, _)) => "Связь есть, но трек сейчас не выбран.".to_string(),
+            Ok((401 | 403, _)) => pick(
+                lang,
+                "Нет доступа. Нажмите «Подключить» заново.",
+                "No access. Click “Connect” again.",
+            )
+            .to_string(),
+            Ok((204, _)) => pick(
+                lang,
+                "Связь есть, но трек сейчас не выбран.",
+                "Connected, but no track is selected.",
+            )
+            .to_string(),
             Ok((200, Some(js))) => {
                 let paused = js
                     .get("isPaused")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false);
+                let state = if paused {
+                    pick(lang, "на паузе.", "is paused.")
+                } else {
+                    pick(lang, "играет.", "is playing.")
+                };
                 format!(
-                    "Связь есть: музыка {}",
-                    if paused { "на паузе." } else { "играет." }
+                    "{} {state}",
+                    pick(lang, "Связь есть: музыка", "Connection OK: music")
                 )
             }
-            Ok((status, _)) => format!("Pear ответил ошибкой {status}."),
-            Err(_) => PEAR_NO_LINK.to_string(),
+            Ok((status, _)) => {
+                if lang == Lang::En {
+                    format!("Pear responded with error {status}.")
+                } else {
+                    format!("Pear ответил ошибкой {status}.")
+                }
+            }
+            Err(_) => pick(
+                lang,
+                "Нет связи. Запущен ли Pear и включён ли плагин API Server?",
+                "No connection. Is Pear running and the API Server plugin enabled?",
+            )
+            .to_string(),
         }
     }
 
-    pub fn connect(&mut self, say: &dyn Fn(&str)) -> Result<(), String> {
+    pub fn connect(&mut self, say: &dyn Fn(&str), lang: Lang) -> Result<(), String> {
         // 1) возможно, авторизация в Pear выключена («No authorization»)
         if let Ok((200 | 204, _)) = http("GET", &self.url("/api/v1/song"), &self.headers(), None, 5) {
             self.cfg.token = String::new();
@@ -245,18 +305,31 @@ impl Pear {
             return Ok(());
         }
         // 2) обычный вход: Pear покажет окно с запросом доступа
-        say("В Pear Desktop появится окно с запросом доступа. Нажмите «Разрешить» (30 секунд).");
+        say(pick(
+            lang,
+            "В Pear Desktop появится окно с запросом доступа. Нажмите «Разрешить» (30 секунд).",
+            "A permission prompt will appear in Pear Desktop. Click “Allow” (30 seconds).",
+        ));
         let (status, body) = http("POST", &self.url("/auth/ytmdautopause"), &[], None, 40)
-            .map_err(|_| PEAR_NO_LINK.to_string())?;
+            .map_err(|_| {
+                pick(
+                    lang,
+                    "Нет связи. Запущен ли Pear и включён ли плагин API Server?",
+                    "No connection. Is Pear running and the API Server plugin enabled?",
+                )
+                .to_string()
+            })?;
         let token = body
             .as_ref()
             .and_then(|js| js.get("accessToken"))
             .and_then(|value| value.as_str())
             .map(|text| text.to_string());
         let Some(token) = token else {
-            return Err(format!(
-                "Доступ не получен (ответ {status}). Запрос отклонён или истекло время."
-            ));
+            return Err(if lang == Lang::En {
+                format!("Access was not granted (response {status}). The request was declined or timed out.")
+            } else {
+                format!("Доступ не получен (ответ {status}). Запрос отклонён или истекло время.")
+            });
         };
         self.cfg.token = token;
         self.cfg.noauth = false;
@@ -264,22 +337,18 @@ impl Pear {
     }
 }
 
-// ===================== Metrolist / ytm-rs: SMTC + приглушение =====================
+// ===================== SMTC + приглушение =====================
 pub struct SmtcPlayer {
     pub cfg: SmtcCfg,
-    pub label: &'static str,
-    pub hint: &'static str,
-    pub no_link: &'static str,
+    pub def: &'static PlayerDef,
     mode: Option<u8>, // 1 = пауза через SMTC, 2 = приглушение звука
 }
 
 impl SmtcPlayer {
-    pub fn new(cfg: SmtcCfg, label: &'static str, hint: &'static str, no_link: &'static str) -> Self {
+    pub fn new(cfg: SmtcCfg, def: &'static PlayerDef) -> Self {
         Self {
             cfg,
-            label,
-            hint,
-            no_link,
+            def,
             mode: None,
         }
     }
@@ -288,7 +357,7 @@ impl SmtcPlayer {
         self.cfg.ready
     }
 
-    pub fn detail(&self) -> String {
+    pub fn detail(&self, lang: Lang) -> String {
         let method = if self.cfg.method == "auto" {
             match self.cfg.resolved.as_str() {
                 "pause" => "pause",
@@ -299,11 +368,23 @@ impl SmtcPlayer {
             self.cfg.method.as_str()
         };
         match method {
-            "pause" => "пауза",
-            "mute" => "приглушение",
-            _ => "авто",
+            "pause" => pick(lang, "пауза", "pause"),
+            "mute" => pick(lang, "приглушение", "mute"),
+            _ => pick(lang, "авто", "auto"),
         }
         .to_string()
+    }
+
+    pub fn hint(&self, lang: Lang) -> String {
+        let label = self.def.label(lang);
+        match lang {
+            Lang::En => format!(
+                "Start {label}, play any song and click “Connect”: AutoPause will find it in Windows media controls (pause) or by its sound (mute)."
+            ),
+            Lang::Ru => format!(
+                "Запустите {label}, включите любую песню и нажмите «Подключить»: программа найдёт его в медиа Windows (пауза) или по звуку (приглушение)."
+            ),
+        }
     }
 
     pub fn is_playing(&mut self) -> bool {
@@ -337,26 +418,46 @@ impl SmtcPlayer {
         }
     }
 
-    pub fn check(&self) -> String {
+    pub fn check(&self, lang: Lang) -> String {
+        let label = self.def.label(lang);
         let method = self.cfg.method.as_str();
         if method == "auto" || method == "pause" {
             if let Some(status) = smtc::status(&self.cfg.app_id) {
-                return format!(
-                    "Связь есть (пауза через медиа Windows): {}",
-                    if status == "playing" { "играет." } else { "на паузе." }
-                );
+                let state = if status == "playing" {
+                    pick(lang, "играет.", "playing.")
+                } else {
+                    pick(lang, "на паузе.", "paused.")
+                };
+                return if lang == Lang::En {
+                    format!("Connected (pause via Windows media controls): {state}")
+                } else {
+                    format!("Связь есть (пауза через медиа Windows): {state}")
+                };
             }
         }
         if method == "auto" || method == "mute" {
             if audio::process_has_session(&self.cfg.process) {
-                return format!("Связь есть (приглушение звука): процесс {} найден.", self.label);
+                return if lang == Lang::En {
+                    format!("Connected (audio mute): process {label} found.")
+                } else {
+                    format!("Связь есть (приглушение звука): процесс {label} найден.")
+                };
             }
         }
-        format!("{} не найден. Запущен ли он и играла ли в нём музыка?", self.label)
+        if lang == Lang::En {
+            format!("{label} not found. Is it running, and was music playing in it?")
+        } else {
+            format!("Не удалось найти: {label}. Запущено ли приложение и играла ли в нём музыка?")
+        }
     }
 
-    pub fn connect(&mut self, say: &dyn Fn(&str)) -> Result<(), String> {
-        say(&format!("Ищу {}...", self.label));
+    pub fn connect(&mut self, say: &dyn Fn(&str), lang: Lang) -> Result<(), String> {
+        let label = self.def.label(lang);
+        if lang == Lang::En {
+            say(&format!("Looking for {label}..."));
+        } else {
+            say(&format!("Ищу {label}..."));
+        }
         let method = self.cfg.method.as_str();
         if method == "auto" || method == "pause" {
             if smtc::status(&self.cfg.app_id).is_some() {
@@ -372,10 +473,15 @@ impl SmtcPlayer {
                 return Ok(());
             }
         }
-        Err(format!(
-            "{} не найден. Запустите его, включите песню и нажмите «Подключить» снова.",
-            self.label
-        ))
+        if lang == Lang::En {
+            Err(format!(
+                "{label} not found. Start it, play a song and click “Connect” again."
+            ))
+        } else {
+            Err(format!(
+                "Не удалось найти: {label}. Запустите приложение, включите песню и нажмите «Подключить» снова."
+            ))
+        }
     }
 }
 
@@ -383,31 +489,23 @@ impl SmtcPlayer {
 pub enum Player {
     Ytmd(Ytmd),
     Pear(Pear),
-    Metrolist(SmtcPlayer),
-    Ytmrs(SmtcPlayer),
+    Smtc(SmtcPlayer),
 }
 
 impl Player {
     pub fn new(cfg: &Config) -> Self {
-        match cfg.player.as_str() {
-            "pear" => Player::Pear(Pear {
-                cfg: cfg.players.pear.clone(),
-            }),
-            "metrolist" => Player::Metrolist(SmtcPlayer::new(
-                cfg.players.metrolist.clone(),
-                METROLIST_LABEL,
-                METROLIST_HINT,
-                METROLIST_NO_LINK,
-            )),
-            "ytmrs" => Player::Ytmrs(SmtcPlayer::new(
-                cfg.players.ytmrs.clone(),
-                YTMRS_LABEL,
-                YTMRS_HINT,
-                YTMRS_NO_LINK,
-            )),
-            _ => Player::Ytmd(Ytmd {
+        let def = catalog::by_key(&cfg.player).unwrap_or(&catalog::PLAYERS[0]);
+        match def.kind {
+            catalog::Kind::Ytmd => Player::Ytmd(Ytmd {
                 cfg: cfg.players.ytmd.clone(),
             }),
+            catalog::Kind::Pear => Player::Pear(Pear {
+                cfg: cfg.players.pear.clone(),
+            }),
+            catalog::Kind::Smtc => Player::Smtc(SmtcPlayer::new(
+                cfg.players.smtc_cfg(def.key).cloned().unwrap_or_default(),
+                def,
+            )),
         }
     }
 
@@ -415,35 +513,29 @@ impl Player {
         match self {
             Player::Ytmd(_) => "ytmd",
             Player::Pear(_) => "pear",
-            Player::Metrolist(_) => "metrolist",
-            Player::Ytmrs(_) => "ytmrs",
+            Player::Smtc(player) => player.def.key,
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self, lang: Lang) -> &'static str {
         match self {
-            Player::Ytmd(_) => YTMD_LABEL,
-            Player::Pear(_) => PEAR_LABEL,
-            Player::Metrolist(player) => player.label,
-            Player::Ytmrs(player) => player.label,
+            Player::Ytmd(_) => "YouTube Music Desktop",
+            Player::Pear(_) => "Pear Desktop",
+            Player::Smtc(player) => player.def.label(lang),
         }
     }
 
-    pub fn hint(&self) -> &'static str {
+    pub fn hint(&self, lang: Lang) -> String {
         match self {
-            Player::Ytmd(_) => YTMD_HINT,
-            Player::Pear(_) => PEAR_HINT,
-            Player::Metrolist(player) => player.hint,
-            Player::Ytmrs(player) => player.hint,
-        }
-    }
-
-    pub fn no_link(&self) -> &'static str {
-        match self {
-            Player::Ytmd(_) => YTMD_NO_LINK,
-            Player::Pear(_) => PEAR_NO_LINK,
-            Player::Metrolist(player) => player.no_link,
-            Player::Ytmrs(player) => player.no_link,
+            Player::Ytmd(_) => match lang {
+                Lang::En => "In YouTube Music Desktop: Settings → Integrations → enable Companion server. Before clicking “Connect”, turn on “Enable companion authorization”.".to_string(),
+                Lang::Ru => "В YouTube Music Desktop: Settings → Integrations → включите Companion server. Перед нажатием «Подключить» включите «Enable companion authorization».".to_string(),
+            },
+            Player::Pear(_) => match lang {
+                Lang::En => "In Pear Desktop: Plugins → API Server → enable it (restart Pear after enabling). Then click “Connect” and allow access in the Pear window.".to_string(),
+                Lang::Ru => "В Pear Desktop: Plugins → API Server → включить (после включения перезапустите Pear). Затем нажмите «Подключить» и разрешите доступ в окне Pear.".to_string(),
+            },
+            Player::Smtc(player) => player.hint(lang),
         }
     }
 
@@ -451,15 +543,13 @@ impl Player {
         match self {
             Player::Ytmd(player) => !player.cfg.token.is_empty(),
             Player::Pear(player) => !player.cfg.token.is_empty() || player.cfg.noauth,
-            Player::Metrolist(player) => player.connected(),
-            Player::Ytmrs(player) => player.connected(),
+            Player::Smtc(player) => player.connected(),
         }
     }
 
-    pub fn detail(&self) -> Option<String> {
+    pub fn detail(&self, lang: Lang) -> Option<String> {
         match self {
-            Player::Metrolist(player) => Some(player.detail()),
-            Player::Ytmrs(player) => Some(player.detail()),
+            Player::Smtc(player) => Some(player.detail(lang)),
             _ => None,
         }
     }
@@ -468,8 +558,7 @@ impl Player {
         match self {
             Player::Ytmd(player) => player.is_playing(),
             Player::Pear(player) => player.is_playing(),
-            Player::Metrolist(player) => player.is_playing(),
-            Player::Ytmrs(player) => player.is_playing(),
+            Player::Smtc(player) => player.is_playing(),
         }
     }
 
@@ -477,8 +566,7 @@ impl Player {
         match self {
             Player::Ytmd(player) => player.pause(),
             Player::Pear(player) => player.pause(),
-            Player::Metrolist(player) => player.pause(),
-            Player::Ytmrs(player) => player.pause(),
+            Player::Smtc(player) => player.pause(),
         }
     }
 
@@ -486,26 +574,23 @@ impl Player {
         match self {
             Player::Ytmd(player) => player.play(),
             Player::Pear(player) => player.play(),
-            Player::Metrolist(player) => player.play(),
-            Player::Ytmrs(player) => player.play(),
+            Player::Smtc(player) => player.play(),
         }
     }
 
-    pub fn check(&self) -> String {
+    pub fn check(&self, lang: Lang) -> String {
         match self {
-            Player::Ytmd(player) => player.check(),
-            Player::Pear(player) => player.check(),
-            Player::Metrolist(player) => player.check(),
-            Player::Ytmrs(player) => player.check(),
+            Player::Ytmd(player) => player.check(lang),
+            Player::Pear(player) => player.check(lang),
+            Player::Smtc(player) => player.check(lang),
         }
     }
 
-    pub fn connect(&mut self, say: &dyn Fn(&str)) -> Result<(), String> {
+    pub fn connect(&mut self, say: &dyn Fn(&str), lang: Lang) -> Result<(), String> {
         match self {
-            Player::Ytmd(player) => player.connect(say),
-            Player::Pear(player) => player.connect(say),
-            Player::Metrolist(player) => player.connect(say),
-            Player::Ytmrs(player) => player.connect(say),
+            Player::Ytmd(player) => player.connect(say, lang),
+            Player::Pear(player) => player.connect(say, lang),
+            Player::Smtc(player) => player.connect(say, lang),
         }
     }
 
@@ -514,8 +599,11 @@ impl Player {
         match self {
             Player::Ytmd(player) => cfg.players.ytmd = player.cfg.clone(),
             Player::Pear(player) => cfg.players.pear = player.cfg.clone(),
-            Player::Metrolist(player) => cfg.players.metrolist = player.cfg.clone(),
-            Player::Ytmrs(player) => cfg.players.ytmrs = player.cfg.clone(),
+            Player::Smtc(player) => {
+                if let Some(cfg) = cfg.players.smtc_cfg_mut(player.def.key) {
+                    *cfg = player.cfg.clone();
+                }
+            }
         }
     }
 }

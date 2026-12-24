@@ -2,7 +2,9 @@
 
 mod audio;
 mod autostart;
+mod catalog;
 mod config;
+mod i18n;
 mod players;
 mod smtc;
 mod state;
@@ -66,4 +68,3 @@ fn main() {
     let code = ui::run(shared, show_window);
     std::process::exit(code);
 }
-

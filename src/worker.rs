@@ -1,4 +1,5 @@
 use crate::audio;
+use crate::i18n::{pick, Lang};
 use crate::players::Player;
 use crate::state::Shared;
 use crate::sysutil;
@@ -44,6 +45,7 @@ pub fn run(shared: Arc<Shared>) {
         }
 
         let now = now();
+        let lang = Lang::from_code(&cfg.language);
         let monitored: HashSet<String> = cfg.monitored.iter().cloned().collect();
         let working = cfg.enabled && player.connected() && !monitored.is_empty();
 
@@ -68,8 +70,11 @@ pub fn run(shared: Arc<Shared>) {
                         paused_by_us = true;
                         shared.paused_by_us.store(true, Ordering::Relaxed);
                         active.sort();
-                        *shared.status.lock().unwrap() =
-                            format!("Пауза: {}", active.join(", "));
+                        *shared.status.lock().unwrap() = format!(
+                            "{}: {}",
+                            pick(lang, "Пауза", "Paused"),
+                            active.join(", ")
+                        );
                     }
                 }
             } else {

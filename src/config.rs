@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+
+use crate::catalog;
 
 pub const APP_NAME: &str = "YTMD AutoPause";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -92,21 +95,53 @@ pub struct Players {
     pub pear: PearCfg,
     pub metrolist: SmtcCfg,
     pub ytmrs: SmtcCfg,
+    /// Настройки остальных SMTC-плееров хранятся по ключу из каталога.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, SmtcCfg>,
 }
 impl Players {
     pub fn new() -> Self {
         let mut p = Players::default();
-        p.metrolist = SmtcCfg {
-            app_id: "metrolist".to_string(),
-            process: "metrolist".to_string(),
-            ..SmtcCfg::default()
-        };
-        p.ytmrs = SmtcCfg {
-            app_id: "ytm-rs.exe".to_string(),
-            process: "ytm-rs".to_string(),
-            ..SmtcCfg::default()
-        };
+        p.fill_defaults();
         p
+    }
+
+    pub fn smtc_cfg(&self, key: &str) -> Option<&SmtcCfg> {
+        match key {
+            "metrolist" => Some(&self.metrolist),
+            "ytmrs" => Some(&self.ytmrs),
+            _ if catalog::by_key(key).map(|d| d.is_smtc()).unwrap_or(false) => self.extra.get(key),
+            _ => None,
+        }
+    }
+
+    pub fn smtc_cfg_mut(&mut self, key: &str) -> Option<&mut SmtcCfg> {
+        match key {
+            "metrolist" => Some(&mut self.metrolist),
+            "ytmrs" => Some(&mut self.ytmrs),
+            _ if catalog::by_key(key).map(|d| d.is_smtc()).unwrap_or(false) => {
+                Some(self.extra.entry(key.to_string()).or_default())
+            }
+            _ => None,
+        }
+    }
+
+    /// Подставить параметры поиска для всех SMTC-плееров и починить пустые поля.
+    pub fn fill_defaults(&mut self) {
+        for def in catalog::PLAYERS.iter().filter(|d| d.is_smtc()) {
+            let Some(cfg) = self.smtc_cfg_mut(def.key) else {
+                continue;
+            };
+            if cfg.app_id.is_empty() {
+                cfg.app_id = def.app_id.to_string();
+            }
+            if cfg.process.is_empty() {
+                cfg.process = def.process.to_string();
+            }
+            if !["auto", "pause", "mute"].contains(&cfg.method.as_str()) {
+                cfg.method = "auto".to_string();
+            }
+        }
     }
 }
 
@@ -114,6 +149,8 @@ impl Players {
 #[serde(default)]
 pub struct Config {
     pub player: String,
+    /// Язык интерфейса: "ru" или "en".
+    pub language: String,
     pub monitored: Vec<String>,
     pub enabled: bool,
     pub autostart: bool,
@@ -127,6 +164,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             player: default_player(),
+            language: "ru".to_string(),
             monitored: Vec::new(),
             enabled: true,
             autostart: true,
@@ -140,25 +178,16 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&mut self) {
-        if !["ytmd", "pear", "metrolist", "ytmrs"].contains(&self.player.as_str()) {
+        if !catalog::PLAYERS.iter().any(|d| d.key == self.player) {
             self.player = "ytmd".to_string();
+        }
+        if self.language != "ru" && self.language != "en" {
+            self.language = "ru".to_string();
         }
         self.poll = clampf(self.poll, 0.2, 5.0, default_poll());
         self.pause_delay = clampf(self.pause_delay, 0.0, 10.0, default_pause_delay());
         self.resume_delay = clampf(self.resume_delay, 0.0, 30.0, default_resume_delay());
-        // у SMTC-плееров пустые app_id/process означали бы «ничего не найти» — подставляем известные
-        if self.players.metrolist.app_id.is_empty() {
-            self.players.metrolist.app_id = "metrolist".to_string();
-        }
-        if self.players.metrolist.process.is_empty() {
-            self.players.metrolist.process = "metrolist".to_string();
-        }
-        if self.players.ytmrs.app_id.is_empty() {
-            self.players.ytmrs.app_id = "ytm-rs.exe".to_string();
-        }
-        if self.players.ytmrs.process.is_empty() {
-            self.players.ytmrs.process = "ytm-rs".to_string();
-        }
+        self.players.fill_defaults();
     }
 }
 

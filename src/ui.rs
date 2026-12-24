@@ -1,7 +1,9 @@
 //! Окно настроек и значок в трее — Win32 напрямую, без GUI-фреймворков.
 
 use crate::audio::{self, IGNORE, THRESHOLD};
+use crate::catalog;
 use crate::config::{self, Config, APP_NAME};
+use crate::i18n::{pick, Lang};
 use crate::players::Player;
 use crate::state::Shared;
 use crate::smtc;
@@ -105,6 +107,8 @@ const RECT_SETTINGS: RECT = RECT { left: 316, top: 10, right: 346, bottom: 36 };
 const RECT_BACK: RECT = RECT { left: 242, top: 10, right: 346, bottom: 36 };
 const RECT_APP_LINK: RECT = RECT { left: 14, top: 526, right: 190, bottom: 556 };
 const RECT_IDEA_LINK: RECT = RECT { left: 198, top: 526, right: 346, bottom: 556 };
+const RECT_LANG_RU: RECT = RECT { left: 274, top: 502, right: 306, bottom: 524 };
+const RECT_LANG_EN: RECT = RECT { left: 312, top: 502, right: 346, bottom: 524 };
 
 // поля задержек: стрелки-степперы шагают на 0.5 с, колесо — на 0.1 с
 const STEP_TOP: i32 = 398;
@@ -133,10 +137,18 @@ fn step_down_rect(field: usize) -> RECT {
 const CARD_TOP: i32 = 112;
 const CARD_HEIGHT: i32 = 76;
 const CARD_PITCH: i32 = 80;
-const PLAYER_KEYS: [&str; 4] = ["ytmd", "pear", "metrolist", "ytmrs"];
+const CARDS_VISIBLE: usize = 4;
+const CARD_VIEW_H: i32 = CARD_PITCH * CARDS_VISIBLE as i32;
 
 fn card_rect(index: usize) -> RECT {
     rc(14, CARD_TOP + index as i32 * CARD_PITCH, 332, CARD_HEIGHT)
+}
+
+fn lang_rect(lang: Lang) -> RECT {
+    match lang {
+        Lang::Ru => RECT_LANG_RU,
+        Lang::En => RECT_LANG_EN,
+    }
 }
 
 fn card_link_rect(index: usize) -> RECT {
@@ -394,16 +406,16 @@ fn fmt_num(v: f64) -> String {
     if s.is_empty() { "0".to_string() } else { s }
 }
 
-fn method_label(cfg: &Config) -> &'static str {
-    let key = if cfg.player == "metrolist" {
-        cfg.players.metrolist.method.as_str()
-    } else {
-        cfg.players.ytmrs.method.as_str()
-    };
+fn method_label(cfg: &Config, lang: Lang) -> &'static str {
+    let key = cfg
+        .players
+        .smtc_cfg(&cfg.player)
+        .map(|c| c.method.as_str())
+        .unwrap_or("auto");
     match key {
-        "pause" => "Пауза (медиа Windows)",
-        "mute" => "Приглушение звука",
-        _ => "Авто",
+        "pause" => pick(lang, "Пауза (медиа Windows)", "Pause (Windows media)"),
+        "mute" => pick(lang, "Приглушение звука", "Mute audio"),
+        _ => pick(lang, "Авто", "Auto"),
     }
 }
 
@@ -421,6 +433,7 @@ enum Hit {
     Back,
     AppLink,
     IdeaLink,
+    Language(Lang),
     PlayerLink(usize),
     Step(usize, bool),
 }
@@ -429,36 +442,6 @@ enum Hit {
 enum Page {
     Main,
     Settings,
-}
-
-/// Краткое описание плеера: зачем он, есть ли на телефоне, официальная страница.
-fn player_info(key: &str) -> (&'static str, &'static str, bool, &'static str) {
-    match key {
-        "ytmd" => (
-            "Максимум возможностей: плагины, темы, Discord, Last.fm и Companion Server.",
-            "Только для ПК",
-            false,
-            "https://github.com/ytmdesktop/ytmdesktop",
-        ),
-        "pear" => (
-            "Куча встроенных плагинов: SponsorBlock, эквалайзер, скачивание и тексты.",
-            "Только для ПК",
-            false,
-            "https://github.com/pear-devs/pear-desktop",
-        ),
-        "metrolist" => (
-            "Material Design без рекламы; один плеер на ПК и телефоне.",
-            "Есть на телефоне (Android и iOS)",
-            true,
-            "https://github.com/MetrolistGroup/Metrolist",
-        ),
-        _ => (
-            "На Rust, без Electron: самый лёгкий по памяти и энергии.",
-            "Только для ПК",
-            false,
-            "https://github.com/grapedjuice/ytm-rs",
-        ),
-    }
 }
 
 /// Текст-кнопка со сменой фона при наведении и нажатии.
@@ -543,19 +526,32 @@ enum MenuKind {
     Method,
 }
 
-fn menu_items(kind: MenuKind) -> &'static [(&'static str, &'static str)] {
+fn menu_len(kind: MenuKind) -> usize {
     match kind {
-        MenuKind::Player => &[
-            ("ytmd", "YouTube Music Desktop"),
-            ("pear", "Pear Desktop"),
-            ("metrolist", "Metrolist Desktop"),
-            ("ytmrs", "ytm-rs"),
-        ],
-        MenuKind::Method => &[
-            ("auto", "Авто"),
-            ("pause", "Пауза (медиа Windows)"),
-            ("mute", "Приглушение звука"),
-        ],
+        MenuKind::Player => catalog::PLAYERS.len(),
+        MenuKind::Method => 3,
+    }
+}
+
+fn menu_items(kind: MenuKind, lang: Lang) -> Vec<(&'static str, &'static str)> {
+    match kind {
+        MenuKind::Player => catalog::PLAYERS
+            .iter()
+            .map(|def| (def.key, def.label(lang)))
+            .collect(),
+        MenuKind::Method => [
+            ("auto", pick(lang, "Авто", "Auto")),
+            ("pause", pick(lang, "Пауза (медиа Windows)", "Pause (Windows media)")),
+            ("mute", pick(lang, "Приглушение звука", "Mute audio")),
+        ]
+        .to_vec(),
+    }
+}
+
+fn menu_item_key(kind: MenuKind, index: usize) -> Option<&'static str> {
+    match kind {
+        MenuKind::Player => catalog::PLAYERS.get(index).map(|def| def.key),
+        MenuKind::Method => ["auto", "pause", "mute"].get(index).copied(),
     }
 }
 
@@ -568,7 +564,7 @@ fn menu_rect(kind: MenuKind) -> RECT {
         MenuKind::Player => (RECT_PLAYER.left, RECT_PLAYER.bottom + 2),
         MenuKind::Method => (RECT_METHOD.left, RECT_METHOD.bottom + 2),
     };
-    let height = MENU_PAD * 2 + MENU_ITEM_H * menu_items(kind).len() as i32;
+    let height = MENU_PAD * 2 + MENU_ITEM_H * menu_len(kind) as i32;
     rc(left, top, MENU_W, height)
 }
 
@@ -592,6 +588,7 @@ struct Ui {
     programs: BTreeSet<String>,
     peaks: HashMap<String, f32>,
     scroll: usize,
+    cards_scroll: usize,
     cfg: Config,
     status: String,
     hover: Option<Hit>,
@@ -623,6 +620,7 @@ impl Ui {
             programs,
             peaks: HashMap::new(),
             scroll: 0,
+            cards_scroll: 0,
             cfg,
             status: String::new(),
             hover: None,
@@ -719,6 +717,7 @@ impl Ui {
     unsafe fn paint(&mut self, hdc: HDC, width: i32, height: i32) {
         fill(hdc, &rc(0, 0, width, height), BG);
 
+        let lang = Lang::from_code(&self.cfg.language);
         let player = Player::new(&self.cfg);
         let connected = player.connected();
         let hover = self.hover;
@@ -737,7 +736,7 @@ impl Ui {
             } else {
                 INPUT
             };
-            button(hdc, &RECT_CHECK, "Связь", check_bg, FG, self.fonts.normal);
+            button(hdc, &RECT_CHECK, pick(lang, "Связь", "Check"), check_bg, FG, self.fonts.normal);
             let connect_bg = if is_press(Hit::Connect) {
                 ACCENT_PRESSED
             } else if is_hover(Hit::Connect) {
@@ -745,7 +744,7 @@ impl Ui {
             } else {
                 ACCENT
             };
-            button(hdc, &RECT_CONNECT, "Подключить", connect_bg, WHITE, self.fonts.normal);
+            button(hdc, &RECT_CONNECT, pick(lang, "Подключить", "Connect"), connect_bg, WHITE, self.fonts.normal);
             let gear_hot = is_hover(Hit::Settings) || is_press(Hit::Settings);
             let gear_bg = if is_press(Hit::Settings) {
                 PRESSED_BG
@@ -762,7 +761,7 @@ impl Ui {
             text_button(
                 hdc,
                 &RECT_BACK,
-                "Назад",
+                pick(lang, "Назад", "Back"),
                 self.fonts.normal,
                 is_hover(Hit::Back),
                 is_press(Hit::Back),
@@ -771,12 +770,21 @@ impl Ui {
         }
 
         let conn_text = if connected {
-            match player.detail() {
-                Some(detail) => format!("● Подключено: {} ({})", player.label(), detail),
-                None => format!("● Подключено: {}", player.label()),
+            match player.detail(lang) {
+                Some(detail) => format!(
+                    "{}: {} ({})",
+                    pick(lang, "● Подключено", "● Connected"),
+                    player.label(lang),
+                    detail
+                ),
+                None => format!(
+                    "{}: {}",
+                    pick(lang, "● Подключено", "● Connected"),
+                    player.label(lang)
+                ),
             }
         } else {
-            "● Не подключено".to_string()
+            pick(lang, "● Не подключено", "● Not connected").to_string()
         };
         text(
             hdc,
@@ -789,11 +797,11 @@ impl Ui {
 
         if self.page == Page::Main {
             // ----- плеер -----
-            text(hdc, "Плеер", &rc(14, 66, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, pick(lang, "Плеер", "Player"), &rc(14, 66, 38, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             dropdown(
                 hdc,
                 &RECT_PLAYER,
-                player.label(),
+                player.label(lang),
                 self.fonts.normal,
                 is_hover(Hit::Player),
                 is_press(Hit::Player),
@@ -804,18 +812,18 @@ impl Ui {
                 rc(258, 70, 14, 14),
                 self.cfg.enabled,
                 &rc(276, 66, 70, 26),
-                "Слежение",
+                pick(lang, "Слежение", "Monitoring"),
                 &self.fonts,
                 is_hover(Hit::Enabled),
                 is_press(Hit::Enabled),
             );
 
-            if self.cfg.player == "metrolist" || self.cfg.player == "ytmrs" {
-                text(hdc, "Метод", &rc(14, 100, 36, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if catalog::by_key(&self.cfg.player).map(|d| d.is_smtc()).unwrap_or(false) {
+                text(hdc, pick(lang, "Метод", "Method"), &rc(14, 100, 38, 26), MUTED, self.fonts.small, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                 dropdown(
                     hdc,
                     &RECT_METHOD,
-                    method_label(&self.cfg),
+                    method_label(&self.cfg, lang),
                     self.fonts.normal,
                     is_hover(Hit::Method),
                     is_press(Hit::Method),
@@ -826,7 +834,7 @@ impl Ui {
             if !connected {
                 text(
                     hdc,
-                    player.hint(),
+                    &player.hint(lang),
                     &rc(14, 134, 332, 60),
                     MUTED,
                     self.fonts.small,
@@ -835,7 +843,7 @@ impl Ui {
             } else if self.cfg.enabled {
                 text(
                     hdc,
-                    "● Слежение активно",
+                    pick(lang, "● Слежение активно", "● Monitoring is active"),
                     &rc(14, 138, 332, 26),
                     GREEN,
                     self.fonts.title,
@@ -843,7 +851,7 @@ impl Ui {
                 );
                 text(
                     hdc,
-                    "Пауза при звуке в отмеченных программах",
+                    pick(lang, "Пауза при звуке в отмеченных программах", "Pauses when checked programs make sound"),
                     &rc(14, 166, 332, 22),
                     SOFT,
                     self.fonts.normal,
@@ -852,7 +860,7 @@ impl Ui {
             } else {
                 text(
                     hdc,
-                    "● Слежение выключено",
+                    pick(lang, "● Слежение выключено", "● Monitoring is off"),
                     &rc(14, 138, 332, 26),
                     MUTED,
                     self.fonts.title,
@@ -860,7 +868,7 @@ impl Ui {
                 );
                 text(
                     hdc,
-                    "Включите слежение, чтобы пауза работала.",
+                    pick(lang, "Включите слежение, чтобы пауза работала.", "Turn monitoring on to enable pausing."),
                     &rc(14, 166, 332, 22),
                     MUTED,
                     self.fonts.normal,
@@ -869,7 +877,7 @@ impl Ui {
             }
 
             // ----- программы -----
-            text(hdc, "ПРОГРАММЫ", &rc(14, 200, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, pick(lang, "ПРОГРАММЫ", "PROGRAMS"), &rc(14, 200, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             fill(hdc, &rc(14, 220, 332, 130), CARD);
             frame_rect(hdc, &rc(14, 220, 332, 130), BORDER);
 
@@ -917,7 +925,7 @@ impl Ui {
                 if peak > THRESHOLD {
                     text(
                         hdc,
-                        "● звук",
+                        pick(lang, "● звук", "● sound"),
                         &rc(272, y, 54, 20),
                         GREEN,
                         self.fonts.small_bold,
@@ -939,7 +947,7 @@ impl Ui {
             }
             text(
                 hdc,
-                "Программа появляется в списке после первого звука в ней.",
+                pick(lang, "Программа появляется в списке после первого звука в ней.", "Programs appear in the list after they first make a sound."),
                 &rc(14, 352, 332, 16),
                 MUTED,
                 self.fonts.small,
@@ -947,11 +955,11 @@ impl Ui {
             );
 
             // ----- настройки -----
-            text(hdc, "НАСТРОЙКИ", &rc(14, 376, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(hdc, pick(lang, "НАСТРОЙКИ", "SETTINGS"), &rc(14, 376, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             let labels = [
-                "Проверять каждые, сек",
-                "Пауза через, сек",
-                "Продолжить через, сек",
+                pick(lang, "Проверять каждые, сек", "Check every, sec"),
+                pick(lang, "Пауза через, сек", "Pause after, sec"),
+                pick(lang, "Продолжить через, сек", "Resume after, sec"),
             ];
             for (i, label) in labels.iter().enumerate() {
                 let top = STEP_TOP + i as i32 * STEP_PITCH;
@@ -983,7 +991,7 @@ impl Ui {
             }
             text(
                 hdc,
-                "Чем реже проверка, тем меньше нагрузка.",
+                pick(lang, "Чем реже проверка, тем меньше нагрузка.", "The less often we check, the lower the load."),
                 &rc(14, 486, 332, 16),
                 MUTED,
                 self.fonts.small,
@@ -994,7 +1002,7 @@ impl Ui {
                 rc(14, 512, 14, 14),
                 self.cfg.autostart,
                 &rc(32, 508, 280, 24),
-                "Запускать вместе с Windows",
+                pick(lang, "Запускать вместе с Windows", "Launch with Windows"),
                 &self.fonts,
                 is_hover(Hit::Autostart),
                 is_press(Hit::Autostart),
@@ -1008,13 +1016,26 @@ impl Ui {
                 DT_WORDBREAK | DT_NOPREFIX,
             );
         } else {
-            // ----- страница «Плееры»: только справка -----
+            // ----- страница «Плееры»: только справка; список прокручивается колесом -----
             fill(hdc, &rc(14, 78, 3, 18), ACCENT);
-            text(hdc, "Плееры", &rc(24, 70, 220, 30), FG, self.fonts.title, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            text(
+                hdc,
+                pick(lang, "Плееры", "Players"),
+                &rc(24, 70, 220, 30),
+                FG,
+                self.fonts.title,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
 
-            for (i, key) in PLAYER_KEYS.iter().enumerate() {
-                let card = card_rect(i);
-                let selected = self.cfg.player == *key;
+            let total_players = catalog::PLAYERS.len();
+            let max_scroll = total_players.saturating_sub(CARDS_VISIBLE);
+            let first_card = self.cards_scroll.min(max_scroll);
+            let visible_cards = CARDS_VISIBLE.min(total_players.saturating_sub(first_card));
+            for pos in 0..visible_cards {
+                let index = first_card + pos;
+                let def = &catalog::PLAYERS[index];
+                let card = card_rect(pos);
+                let selected = self.cfg.player == def.key;
                 fill(hdc, &card, CARD);
                 frame_rect(hdc, &card, BORDER);
                 tiny_dot(
@@ -1022,16 +1043,9 @@ impl Ui {
                     &rc(24, card.top + 12, 6, 6),
                     if selected { ACCENT } else { MUTED },
                 );
-                let name = match *key {
-                    "ytmd" => "YouTube Music Desktop",
-                    "pear" => "Pear Desktop",
-                    "metrolist" => "Metrolist Desktop",
-                    _ => "ytm-rs (Aeri)",
-                };
-                let (desc, phone, phone_ok, _) = player_info(key);
                 text(
                     hdc,
-                    name,
+                    def.label(lang),
                     &rc(36, card.top + 5, 228, 22),
                     if selected { WHITE } else { FG },
                     self.fonts.bold,
@@ -1039,7 +1053,7 @@ impl Ui {
                 );
                 text(
                     hdc,
-                    desc,
+                    def.info(lang),
                     &rc(24, card.top + 28, 288, 30),
                     SOFT,
                     self.fonts.small,
@@ -1047,16 +1061,16 @@ impl Ui {
                 );
                 text(
                     hdc,
-                    phone,
+                    def.phone_text(lang),
                     &rc(24, card.top + 58, 288, 16),
-                    if phone_ok { GREEN } else { MUTED },
-                    if phone_ok { self.fonts.small_bold } else { self.fonts.small },
+                    if def.phone { GREEN } else { MUTED },
+                    if def.phone { self.fonts.small_bold } else { self.fonts.small },
                     DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
-                let link = card_link_rect(i);
-                let link_bg = if is_press(Hit::PlayerLink(i)) {
+                let link = card_link_rect(pos);
+                let link_bg = if is_press(Hit::PlayerLink(index)) {
                     PRESSED_BG
-                } else if is_hover(Hit::PlayerLink(i)) {
+                } else if is_hover(Hit::PlayerLink(index)) {
                     HOVER
                 } else {
                     INPUT
@@ -1064,31 +1078,97 @@ impl Ui {
                 button(
                     hdc,
                     &link,
-                    "GitHub",
+                    if def.url.contains("github.com") {
+                        "GitHub"
+                    } else {
+                        pick(lang, "Сайт", "Site")
+                    },
                     link_bg,
-                    if is_hover(Hit::PlayerLink(i)) { WHITE } else { FG },
+                    if is_hover(Hit::PlayerLink(index)) { WHITE } else { FG },
                     self.fonts.small_bold,
                 );
             }
+            if max_scroll > 0 {
+                fill(hdc, &rc(350, CARD_TOP, 4, CARD_VIEW_H), INPUT);
+                let track_h = CARD_VIEW_H as f64;
+                let thumb = (track_h * CARDS_VISIBLE as f64 / total_players as f64).max(24.0);
+                let pos = (track_h - thumb) * (first_card as f64 / max_scroll as f64);
+                fill(hdc, &rc(350, CARD_TOP + pos as i32, 4, thumb as i32), MUTED);
+            }
 
             // ----- о программе -----
-            text(hdc, "О ПРОГРАММЕ", &rc(14, 446, 200, 16), MUTED, self.fonts.small_bold, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             text(
                 hdc,
-                "AutoPause — автопауза музыки, когда звук идёт из других программ.",
+                pick(lang, "О ПРОГРАММЕ", "ABOUT"),
+                &rc(14, 446, 200, 16),
+                MUTED,
+                self.fonts.small_bold,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            text(
+                hdc,
+                pick(
+                    lang,
+                    "AutoPause — автопауза музыки, когда звук идёт из других программ.",
+                    "AutoPause pauses your music when other programs make sound.",
+                ),
                 &rc(14, 464, 332, 36),
                 SOFT,
                 self.fonts.small,
                 DT_WORDBREAK | DT_NOPREFIX,
             );
+            let version_text = if lang == Lang::En {
+                format!("Version {}", APP_VERSION)
+            } else {
+                format!("Версия {}", APP_VERSION)
+            };
             text(
                 hdc,
-                &format!("Версия {}", APP_VERSION),
-                &rc(14, 504, 200, 16),
+                &version_text,
+                &rc(14, 504, 150, 20),
                 MUTED,
                 self.fonts.small,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
+            text(
+                hdc,
+                pick(lang, "Язык", "Language"),
+                &rc(166, 504, 100, 20),
+                MUTED,
+                self.fonts.small,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            for language in [Lang::Ru, Lang::En] {
+                let rect = lang_rect(language);
+                let selected = lang == language;
+                let hovered = is_hover(Hit::Language(language));
+                let pressed = is_press(Hit::Language(language));
+                let bg = if selected {
+                    if pressed {
+                        ACCENT_PRESSED
+                    } else if hovered {
+                        ACCENT_HOVER
+                    } else {
+                        ACCENT
+                    }
+                } else if pressed {
+                    PRESSED_BG
+                } else if hovered {
+                    HOVER
+                } else {
+                    INPUT
+                };
+                round_rect(hdc, &rect, bg, 4);
+                text(
+                    hdc,
+                    if language == Lang::En { "EN" } else { "RU" },
+                    &rect,
+                    if selected || hovered { WHITE } else { FG },
+                    self.fonts.small_bold,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
+
             let app_bg = if is_press(Hit::AppLink) {
                 PRESSED_BG
             } else if is_hover(Hit::AppLink) {
@@ -1099,7 +1179,7 @@ impl Ui {
             button(
                 hdc,
                 &RECT_APP_LINK,
-                "Проект на GitHub",
+                pick(lang, "Проект на GitHub", "Project on GitHub"),
                 app_bg,
                 if is_hover(Hit::AppLink) { WHITE } else { FG },
                 self.fonts.normal,
@@ -1114,11 +1194,12 @@ impl Ui {
             button(
                 hdc,
                 &RECT_IDEA_LINK,
-                "Предложить идею",
+                pick(lang, "Предложить идею", "Suggest an idea"),
                 idea_bg,
                 WHITE,
                 self.fonts.normal,
             );
+
         }
 
         // ----- выпадающее меню поверх всего -----
@@ -1128,15 +1209,15 @@ impl Ui {
             frame_rect(hdc, &menu, MENU_BORDER);
             let current = match kind {
                 MenuKind::Player => self.cfg.player.clone(),
-                MenuKind::Method => {
-                    if self.cfg.player == "metrolist" {
-                        self.cfg.players.metrolist.method.clone()
-                    } else {
-                        self.cfg.players.ytmrs.method.clone()
-                    }
-                }
+                MenuKind::Method => self
+                    .cfg
+                    .players
+                    .smtc_cfg(&self.cfg.player)
+                    .map(|cfg| cfg.method.clone())
+                    .unwrap_or_default(),
             };
-            for (i, (key, label)) in menu_items(kind).iter().enumerate() {
+            let items = menu_items(kind, lang);
+            for (i, (key, label)) in items.iter().enumerate() {
                 let item = menu_item_rect(kind, i);
                 if is_press(Hit::MenuItem(i)) {
                     fill(hdc, &item, MENU_PRESSED);
@@ -1180,7 +1261,7 @@ impl Ui {
 
     unsafe fn hit_at(&self, x: i32, y: i32) -> Option<Hit> {
         if let Some(kind) = self.menu {
-            for i in 0..menu_items(kind).len() {
+            for i in 0..menu_len(kind) {
                 if self.hit(&menu_item_rect(kind, i), x, y) {
                     return Some(Hit::MenuItem(i));
                 }
@@ -1191,9 +1272,13 @@ impl Ui {
             if self.hit(&RECT_BACK, x, y) {
                 return Some(Hit::Back);
             }
-            for i in 0..PLAYER_KEYS.len() {
-                if self.hit(&card_link_rect(i), x, y) {
-                    return Some(Hit::PlayerLink(i));
+            let total_players = catalog::PLAYERS.len();
+            let max_scroll = total_players.saturating_sub(CARDS_VISIBLE);
+            let first_card = self.cards_scroll.min(max_scroll);
+            let visible_cards = CARDS_VISIBLE.min(total_players.saturating_sub(first_card));
+            for pos in 0..visible_cards {
+                if self.hit(&card_link_rect(pos), x, y) {
+                    return Some(Hit::PlayerLink(first_card + pos));
                 }
             }
             if self.hit(&RECT_APP_LINK, x, y) {
@@ -1201,6 +1286,11 @@ impl Ui {
             }
             if self.hit(&RECT_IDEA_LINK, x, y) {
                 return Some(Hit::IdeaLink);
+            }
+            for language in [Lang::Ru, Lang::En] {
+                if self.hit(&lang_rect(language), x, y) {
+                    return Some(Hit::Language(language));
+                }
             }
             return None;
         }
@@ -1216,7 +1306,7 @@ impl Ui {
         if self.hit(&RECT_PLAYER, x, y) {
             return Some(Hit::Player);
         }
-        if (self.cfg.player == "metrolist" || self.cfg.player == "ytmrs")
+        if catalog::by_key(&self.cfg.player).map(|d| d.is_smtc()).unwrap_or(false)
             && self.hit(&RECT_METHOD, x, y)
         {
             return Some(Hit::Method);
@@ -1255,6 +1345,9 @@ impl Ui {
             if !edit.0.is_null() {
                 self.on_edit_commit(edit);
             }
+        }
+        if page == Page::Settings {
+            self.cards_scroll = 0;
         }
         self.page = page;
         let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
@@ -1386,9 +1479,18 @@ impl Ui {
             Hit::AppLink => open_url(self.hwnd, APP_REPO_URL),
             Hit::IdeaLink => open_url(self.hwnd, APP_IDEA_URL),
             Hit::PlayerLink(index) => {
-                if let Some(key) = PLAYER_KEYS.get(index) {
-                    let (_, _, _, url) = player_info(key);
-                    open_url(self.hwnd, url);
+                if let Some(def) = catalog::PLAYERS.get(index) {
+                    open_url(self.hwnd, def.url);
+                }
+            }
+            Hit::Language(language) => {
+                if Lang::from_code(&self.cfg.language) != language {
+                    let mut cfg = self.shared.config.lock().unwrap();
+                    cfg.language = language.code().to_string();
+                    let _ = config::save(&cfg);
+                    self.cfg = cfg.clone();
+                    drop(cfg);
+                    self.shared.status.lock().unwrap().clear();
                 }
             }
             Hit::MenuItem(_) => {}
@@ -1419,7 +1521,7 @@ impl Ui {
         let Some(kind) = self.menu else {
             return;
         };
-        let Some((key, _)) = menu_items(kind).get(index).copied() else {
+        let Some(key) = menu_item_key(kind, index) else {
             return;
         };
         let mut cfg = self.shared.config.lock().unwrap();
@@ -1429,10 +1531,9 @@ impl Ui {
                 self.shared.status.lock().unwrap().clear();
             }
             MenuKind::Method => {
-                if cfg.player == "metrolist" {
-                    cfg.players.metrolist.method = key.to_string();
-                } else {
-                    cfg.players.ytmrs.method = key.to_string();
+                let player_key = cfg.player.clone();
+                if let Some(player_cfg) = cfg.players.smtc_cfg_mut(&player_key) {
+                    player_cfg.method = key.to_string();
                 }
             }
         }
@@ -1477,9 +1578,6 @@ impl Ui {
     }
 
     unsafe fn on_wheel(&mut self, wparam: WPARAM, lparam: LPARAM) {
-        if self.page != Page::Main {
-            return;
-        }
         // координаты экрана -> клиентские
         let mut pt = POINT {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
@@ -1488,6 +1586,26 @@ impl Ui {
         let _ = ScreenToClient(self.hwnd, &mut pt);
         let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
         if delta == 0 {
+            return;
+        }
+        if self.page == Page::Settings {
+            let total = catalog::PLAYERS.len();
+            if total <= CARDS_VISIBLE
+                || pt.x < 14
+                || pt.x >= 346
+                || pt.y < CARD_TOP
+                || pt.y >= CARD_TOP + CARD_VIEW_H
+            {
+                return;
+            }
+            if delta > 0 {
+                self.cards_scroll = self.cards_scroll.saturating_sub(1);
+            } else {
+                self.cards_scroll = (self.cards_scroll + 1).min(total - CARDS_VISIBLE);
+            }
+            self.hover = None;
+            self.pressed = None;
+            self.redraw();
             return;
         }
         // колесо над строкой задержки меняет значение на 0.1 секунды
@@ -1548,12 +1666,13 @@ impl Ui {
         std::thread::spawn(move || {
             smtc::init_thread();
             let cfg = shared.config.lock().unwrap().clone();
+            let lang = Lang::from_code(&cfg.language);
             let mut player = Player::new(&cfg);
             let say_shared = shared.clone();
             let say = move |text: &str| {
                 *say_shared.status.lock().unwrap() = text.to_string();
             };
-            match player.connect(&say) {
+            match player.connect(&say, lang) {
                 Ok(()) => {
                     let mut cfg = shared.config.lock().unwrap();
                     player.apply(&mut cfg);
@@ -1573,11 +1692,12 @@ impl Ui {
         std::thread::spawn(move || {
             smtc::init_thread();
             let cfg = shared.config.lock().unwrap().clone();
+            let lang = Lang::from_code(&cfg.language);
             let player = Player::new(&cfg);
             let text = if !player.connected() {
-                "Сначала нажмите «Подключить».".to_string()
+                pick(lang, "Сначала нажмите «Подключить».", "Click “Connect” first.").to_string()
             } else {
-                player.check()
+                player.check(lang)
             };
             *shared.status.lock().unwrap() = text;
         });
@@ -1804,21 +1924,24 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let Some(shared) = SHARED.get() else {
         return;
     };
-    let enabled = shared.config.lock().unwrap().enabled;
+    let (enabled, lang) = {
+        let cfg = shared.config.lock().unwrap();
+        (cfg.enabled, Lang::from_code(&cfg.language))
+    };
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
-    let open = wz("Открыть окно");
+    let open = wz(pick(lang, "Открыть окно", "Open window"));
     let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(open.as_ptr()));
     let toggle_text = if enabled {
-        "Слежение: включено"
+        pick(lang, "Слежение: включено", "Monitoring: on")
     } else {
-        "Слежение: выключено"
+        pick(lang, "Слежение: выключено", "Monitoring: off")
     };
     let toggle = wz(toggle_text);
     let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(toggle.as_ptr()));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let quit = wz("Выход");
+    let quit = wz(pick(lang, "Выход", "Quit"));
     let _ = AppendMenuW(menu, MF_STRING, 3, PCWSTR(quit.as_ptr()));
 
     let mut pt = POINT { x: 0, y: 0 };
@@ -1999,4 +2122,3 @@ pub fn run(shared: Arc<Shared>, show_window: bool) -> i32 {
         0
     }
 }
-
