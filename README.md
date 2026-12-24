@@ -23,24 +23,22 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 
 ## Players
 
-| Player | Why choose it | Mobile | Official page |
-| --- | --- | --- | --- |
-| YouTube Music Desktop | The most features: plugins, themes, hotkeys, Discord, Last.fm and a Companion Server for third-party apps. | PC only | https://github.com/ytmdesktop/ytmdesktop |
-| Pear Desktop | A rich set of built-in plugins: SponsorBlock, equalizer, track downloading, synced lyrics and many themes. | PC only | https://github.com/pear-devs/pear-desktop |
-| Metrolist Desktop | A clean Material Design client without ads: the same player on your PC and phone. | Android and iOS | https://github.com/MetrolistGroup/Metrolist |
-| ytm-rs (Aeri) | Written in Rust, no Electron: the lightest option, using far less memory and energy than browser-based clients. | PC only | https://github.com/grapedjuice/ytm-rs |
-| Spotify | The most popular service. Spicetify and SpotX mods work as regular Spotify. | Android and iOS | https://www.spotify.com/download/windows/ |
-| Yandex Music | Curated mixes, My Wave and favourite tracks. | Android and iOS | https://music.yandex.ru/ |
-| Apple Music | Lossless, Spatial Audio and iPhone sync. | Android and iOS | https://music.apple.com/ |
-| VK Music | Playlists, recommendations and podcasts. | Android and iOS | https://vk.com/music |
-| Deezer | Over 120 million tracks, Flow and Hi-Fi. | Android and iOS | https://www.deezer.com/download |
-| TIDAL | Hi-Fi and Hi-Res audio, curated editorial picks. | Android and iOS | https://tidal.com/download |
-| Amazon Music | Prime library, podcasts and HD audio. | Android and iOS | https://music.amazon.com/ |
-| YouTube Music (th-ch) | The original YouTube Music desktop client: plugins, themes and no ads. | PC only | https://github.com/th-ch/youtube-music |
-| Spotube | Open-source Spotify client using YouTube audio: free and ad-free. | Android and iOS | https://github.com/KRTirtho/spotube |
-| psst | A lightweight open-source Spotify client written in Rust. | PC only | https://github.com/jpochyla/psst |
-
-Windows media apps are paused and resumed through Windows media controls (SMTC). If an app has no media session, AutoPause can mute its audio instead. Spicetify, SpotX and BlockTheSpot are modifications of the official Spotify app — choose Spotify to use them.
+| Players |
+| --- |
+| [YouTube Music Desktop](https://github.com/ytmdesktop/ytmdesktop) |
+| [Pear Desktop](https://github.com/pear-devs/pear-desktop) |
+| [Metrolist Desktop](https://github.com/MetrolistGroup/Metrolist) |
+| [ytm-rs (Aeri)](https://github.com/grapedjuice/ytm-rs) |
+| [Spotify](https://www.spotify.com/download/windows/) |
+| [Yandex Music](https://music.yandex.ru/) |
+| [Apple Music](https://music.apple.com/) |
+| [VK Music](https://vk.com/music) |
+| [Deezer](https://www.deezer.com/download) |
+| [TIDAL](https://tidal.com/download) |
+| [Amazon Music](https://music.amazon.com/) |
+| [YouTube Music (th-ch)](https://github.com/th-ch/youtube-music) |
+| [Spotube](https://github.com/KRTirtho/spotube) |
+| [psst](https://github.com/jpochyla/psst) |
 
 ## Ideas and suggestions
 

@@ -23,24 +23,22 @@
 
 ## Плееры
 
-| Плеер | Почему выбрать | Телефон | Официальная страница |
-| --- | --- | --- | --- |
-| YouTube Music Desktop | Максимум возможностей: плагины, темы, горячие клавиши, Discord, Last.fm и Companion Server для сторонних приложений. | Только ПК | https://github.com/ytmdesktop/ytmdesktop |
-| Pear Desktop | Богатые встроенные плагины: SponsorBlock, эквалайзер, скачивание треков, синхронизированные тексты и много тем. | Только ПК | https://github.com/pear-devs/pear-desktop |
-| Metrolist Desktop | Красивый клиент в стиле Material Design без рекламы: один и тот же плеер на компьютере и телефоне. | Android и iOS | https://github.com/MetrolistGroup/Metrolist |
-| ytm-rs (Aeri) | Написан на Rust, без Electron: самый лёгкий — в разы меньше памяти и энергии, чем у браузерных клиентов. | Только ПК | https://github.com/grapedjuice/ytm-rs |
-| Spotify | Самый популярный сервис. Моды Spicetify и SpotX работают как обычный Spotify. | Android и iOS | https://www.spotify.com/download/windows/ |
-| Яндекс Музыка | Подборки, «Моя волна» и любимые треки. | Android и iOS | https://music.yandex.ru/ |
-| Apple Music | Lossless, Spatial Audio и синхронизация с iPhone. | Android и iOS | https://music.apple.com/ |
-| VK Музыка | Плейлисты, рекомендации и подкасты. | Android и iOS | https://vk.com/music |
-| Deezer | Более 120 миллионов треков, Flow и Hi-Fi. | Android и iOS | https://www.deezer.com/download |
-| TIDAL | Hi-Fi и Hi-Res звук, редакционные подборки. | Android и iOS | https://tidal.com/download |
-| Amazon Music | Prime-библиотека, подкасты и HD-звук. | Android и iOS | https://music.amazon.com/ |
-| YouTube Music (th-ch) | Оригинальный клиент YouTube Music: плагины, темы и без рекламы. | Только ПК | https://github.com/th-ch/youtube-music |
-| Spotube | Открытый клиент Spotify на аудио из YouTube: бесплатно и без рекламы. | Android и iOS | https://github.com/KRTirtho/spotube |
-| psst | Лёгкий открытый Spotify-клиент на Rust. | Только ПК | https://github.com/jpochyla/psst |
-
-Плееры, зарегистрированные в медиа-системе Windows, ставятся на паузу и возобновляются через неё (SMTC). Если медиа-сессии у приложения нет, AutoPause может приглушать его звук. Spicetify, SpotX и BlockTheSpot — это модификации официального Spotify, поэтому для них выбирайте Spotify.
+| Плееры |
+| --- |
+| [YouTube Music Desktop](https://github.com/ytmdesktop/ytmdesktop) |
+| [Pear Desktop](https://github.com/pear-devs/pear-desktop) |
+| [Metrolist Desktop](https://github.com/MetrolistGroup/Metrolist) |
+| [ytm-rs (Aeri)](https://github.com/grapedjuice/ytm-rs) |
+| [Spotify](https://www.spotify.com/download/windows/) |
+| [Яндекс Музыка](https://music.yandex.ru/) |
+| [Apple Music](https://music.apple.com/) |
+| [VK Музыка](https://vk.com/music) |
+| [Deezer](https://www.deezer.com/download) |
+| [TIDAL](https://tidal.com/download) |
+| [Amazon Music](https://music.amazon.com/) |
+| [YouTube Music (th-ch)](https://github.com/th-ch/youtube-music) |
+| [Spotube](https://github.com/KRTirtho/spotube) |
+| [psst](https://github.com/jpochyla/psst) |
 
 ## Идеи и предложения
 
