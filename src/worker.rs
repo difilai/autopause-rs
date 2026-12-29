@@ -47,7 +47,13 @@ pub fn run(shared: Arc<Shared>) {
         let now = now();
         let lang = Lang::from_code(&cfg.language);
         let monitored: HashSet<String> = cfg.monitored.iter().cloned().collect();
-        let working = cfg.enabled && player.connected() && !monitored.is_empty();
+        // Браузерное расширение присылает сюда «в браузере сейчас звучит вкладка X»
+        // (а внутри браузера само решает, какая вкладка главная). Для цикла паузы
+        // это такой же источник звука, как отмеченная программа из списка.
+        let browser_label = crate::browser::active_label();
+        let browser_connected = crate::browser::any_connected();
+        let working =
+            cfg.enabled && player.connected() && (!monitored.is_empty() || browser_connected);
 
         if working {
             let sessions = audio::scan_sessions(Some(&monitored), audio::IGNORE);
@@ -56,6 +62,9 @@ pub fn run(shared: Arc<Shared>) {
                 .filter(|(_, peak)| *peak > audio::THRESHOLD)
                 .map(|(name, _)| name)
                 .collect();
+            if let Some(label) = &browser_label {
+                active.push(label.clone());
+            }
 
             if !active.is_empty() {
                 last_sound = now;

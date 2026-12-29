@@ -2,6 +2,7 @@
 
 mod audio;
 mod autostart;
+mod browser;
 mod catalog;
 mod config;
 mod i18n;
@@ -10,6 +11,7 @@ mod smtc;
 mod state;
 mod sysutil;
 mod ui;
+mod update;
 mod worker;
 
 use std::io::Write;
@@ -40,6 +42,25 @@ fn main() {
     install_panic_hook();
 
     let args: Vec<String> = std::env::args().collect();
+
+    // Скачанный обновлённый exe запускается с этим аргументом: дождаться выхода
+    // старого процесса, заменить старый exe и открыть уже новую версию.
+    if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
+        let old_pid = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        let Some(target) = args.get(pos + 2) else {
+            std::process::exit(1);
+        };
+        let rest = if args.len() > pos + 3 {
+            &args[pos + 3..]
+        } else {
+            &[]
+        };
+        std::process::exit(update::apply_update(old_pid, target, rest));
+    }
+
     let hidden = args.iter().any(|a| a == "--hidden");
     let window_flag = args.iter().any(|a| a == "--window");
 

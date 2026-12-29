@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "AutoPause Browser Bridge",
+  "version": "1.2.0",
+  "description": "Audio focus for browser tabs: the newest sounding tab pauses the previous one; when tabs are silent, AutoPause resumes your music.",
+  "permissions": ["tabs", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1:48711/*"],
+  "background": { "scripts": ["focus.js", "background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "AutoPause Browser Bridge",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "autopause-bridge@difilai.github.io",
+      "strict_min_version": "115.0"
+    }
+  }
+}

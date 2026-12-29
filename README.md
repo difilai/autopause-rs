@@ -13,6 +13,9 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 - Monitors sound from selected apps via WASAPI and highlights the app that is currently making sound.
 - Pauses and resumes the selected music player. Music is paused only when the player is actually playing, and resumed after the monitored apps go quiet.
 - 14 supported players — see [Players](#players) below.
+- **Browser tab audio focus:** a newly sounding tab pauses the previous one (YouTube → TikTok → back to YouTube → music). Requires the [browser extension](browser-extension/README.md).
+- **A "Browser" page** (globe icon in the header): detects installed browsers and opens the extension instructions in the browser you choose, even if another one is set as default.
+- **Fast updates:** when a new release is published, a small "Update player" window offers a one-click update — download, close, replace the exe and reopen the new version.
 - For Windows media apps you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
 - Interface languages: Russian and English — switch with the RU / EN buttons in the footer of the Players page.
 - The main window has everything at hand: the player picker, pause method, the "Monitoring" toggle, monitored programs, and poll / pause / resume delay fields (arrow buttons ±0.5 s, mouse wheel ±0.1 s), plus autostart.
@@ -20,6 +23,8 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 - Autostart with Windows, tray icon, single instance, dark interface.
 
 ![Players page](docs/screenshot-player.png)
+
+![Browser page](docs/screenshot-browser.png)
 
 ## Players
 
@@ -39,6 +44,12 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 | [YouTube Music (th-ch)](https://github.com/th-ch/youtube-music) |
 | [Spotube](https://github.com/KRTirtho/spotube) |
 | [psst](https://github.com/jpochyla/psst) |
+
+## Browser integration
+
+The `browser-extension` extension makes tabs yield audio to each other: YouTube plays → TikTok starts → YouTube is paused; TikTok goes quiet → YouTube resumes; YouTube ends → music resumes. The extension keeps the tab stack itself and tells AutoPause only the result: "a browser tab is sounding" or "silence". The link is local (`127.0.0.1:48711`) and only works while AutoPause is running.
+
+To install, open the "Browser" page in AutoPause (globe icon), click "Open" next to a browser and follow the instructions on the page. Until the extension is published in stores it is loaded manually (developer mode; temporary add-on in Firefox). Chromium and Firefox packages live in `browser-extension/`.
 
 ## Ideas and suggestions
 
@@ -69,15 +80,19 @@ The result is `target\release\autopause.exe`.
 - Settings: `%APPDATA%\YTMD AutoPause\config.json` (format compatible with the Python version).
 - Autostart: a value named `YTMD AutoPause` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - Error log (if something goes wrong): `%APPDATA%\YTMD AutoPause\crash.log`.
+- Update log: `%APPDATA%\YTMD AutoPause\update.log`.
+- Browser bridge: `127.0.0.1:48711`, local machine only.
 
 ## Project structure
 
 - `src/main.rs` — startup, single instance, autostart;
-- `src/ui.rs` — window, main page, settings page, tray;
+- `src/ui.rs` — window, main page, Players and Browser pages, update window, tray;
 - `src/worker.rs` — monitoring loop and pause/resume logic;
 - `src/audio.rs` — Windows audio sessions (WASAPI);
 - `src/smtc.rs` — Windows media controls (SMTC);
 - `src/players.rs` — player integrations;
+- `src/browser.rs` — local bridge to the extension and installed-browser detection;
+- `src/update.rs` — GitHub release check, download and self-replace with restart;
 - `src/catalog.rs` — the player catalog: names, descriptions, app IDs and process names;
 - `src/i18n.rs` — Russian / English interface strings and helpers;
 - `src/config.rs` — settings;
@@ -85,6 +100,7 @@ The result is `target\release\autopause.exe`.
 - `src/sysutil.rs` — process priority and working-set trimming;
 - `app.rc`, `build.rs`, `icon.ico` — application icon and Windows resources;
 - `.github/ISSUE_TEMPLATE/` — issue forms for ideas and suggestions;
+- `browser-extension/` — the Chromium/Firefox extension: tab stack, content script, popup;
 - `docs/` — screenshots.
 
 ## License

@@ -1,12 +1,14 @@
 //! Окно настроек и значок в трее — Win32 напрямую, без GUI-фреймворков.
 
 use crate::audio::{self, IGNORE, THRESHOLD};
+use crate::browser::{self, InstalledBrowser};
 use crate::catalog;
 use crate::config::{self, Config, APP_NAME};
 use crate::i18n::{pick, Lang};
 use crate::players::Player;
 use crate::state::Shared;
 use crate::smtc;
+use crate::update;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -41,11 +43,14 @@ const LIST_TOP: i32 = 228;
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_SHOW: u32 = WM_APP + 2;
 const WM_APP_REFRESH: u32 = WM_APP + 3;
+pub(crate) const WM_APP_UPDATE: u32 = WM_APP + 4;
+pub(crate) const WM_APP_QUIT: u32 = WM_APP + 5;
 const TRAY_UID: u32 = 1;
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
+static UPDATE_HWND: AtomicIsize = AtomicIsize::new(0);
 // исходные оконные процедуры полей ввода (нужны, чтобы пробрасывать колесо мыши родителю)
 static EDIT_PROCS: Mutex<Vec<(usize, isize)>> = Mutex::new(Vec::new());
 
@@ -93,8 +98,10 @@ fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
     }
 }
 
-const RECT_CONNECT: RECT = RECT { left: 196, top: 10, right: 300, bottom: 36 };
-const RECT_CHECK: RECT = RECT { left: 126, top: 10, right: 192, bottom: 36 };
+// В шапке уживаются «Связь», «Подключить», значок браузера и шестерёнка.
+const RECT_CONNECT: RECT = RECT { left: 184, top: 10, right: 272, bottom: 36 };
+const RECT_CHECK: RECT = RECT { left: 122, top: 10, right: 180, bottom: 36 };
+const RECT_BROWSER: RECT = RECT { left: 276, top: 10, right: 306, bottom: 36 };
 const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
 const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
 const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
@@ -436,12 +443,15 @@ enum Hit {
     Language(Lang),
     PlayerLink(usize),
     Step(usize, bool),
+    Browser,
+    BrowserOpen(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Main,
     Settings,
+    Browser,
 }
 
 /// Текст-кнопка со сменой фона при наведении и нажатии.
@@ -520,6 +530,30 @@ unsafe fn gear_icon(hdc: HDC, rect: &RECT, bg: COLORREF, color: COLORREF) {
     let _ = DeleteObject(HGDIOBJ(brush.0));
 }
 
+unsafe fn browser_icon(hdc: HDC, rect: &RECT, color: COLORREF) {
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    let pen = CreatePen(PS_SOLID, 2, color);
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Ellipse(hdc, cx - 8, cy - 8, cx + 8, cy + 8);
+    let _ = Ellipse(hdc, cx - 4, cy - 8, cx + 4, cy + 8);
+    let _ = MoveToEx(hdc, cx - 8, cy, None);
+    let _ = LineTo(hdc, cx + 8, cy);
+    let _ = MoveToEx(hdc, cx, cy - 8, None);
+    let _ = LineTo(hdc, cx, cy + 8);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+}
+
+const BROWSER_TOP: i32 = 184;
+const BROWSER_ROW_H: i32 = 46;
+
+fn browser_button_rect(index: usize) -> RECT {
+    rc(250, BROWSER_TOP + index as i32 * BROWSER_ROW_H + 8, 92, 30)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuKind {
     Player,
@@ -596,6 +630,7 @@ struct Ui {
     menu: Option<MenuKind>,
     tracking: bool,
     page: Page,
+    browsers: Vec<InstalledBrowser>,
 }
 
 impl Ui {
@@ -628,6 +663,7 @@ impl Ui {
             menu: None,
             tracking: false,
             page: Page::Main,
+            browsers: browser::detect_browsers(),
         }
     }
 
@@ -745,6 +781,18 @@ impl Ui {
                 ACCENT
             };
             button(hdc, &RECT_CONNECT, pick(lang, "Подключить", "Connect"), connect_bg, WHITE, self.fonts.normal);
+            let globe_hot = is_hover(Hit::Browser) || is_press(Hit::Browser);
+            let globe_bg = if is_press(Hit::Browser) {
+                PRESSED_BG
+            } else if is_hover(Hit::Browser) {
+                HOVER
+            } else {
+                BG
+            };
+            if globe_hot {
+                round_rect(hdc, &RECT_BROWSER, globe_bg, 5);
+            }
+            browser_icon(hdc, &RECT_BROWSER, if globe_hot { WHITE } else { MUTED });
             let gear_hot = is_hover(Hit::Settings) || is_press(Hit::Settings);
             let gear_bg = if is_press(Hit::Settings) {
                 PRESSED_BG
@@ -1015,7 +1063,7 @@ impl Ui {
                 self.fonts.small,
                 DT_WORDBREAK | DT_NOPREFIX,
             );
-        } else {
+        } else if self.page == Page::Settings {
             // ----- страница «Плееры»: только справка; список прокручивается колесом -----
             fill(hdc, &rc(14, 78, 3, 18), ACCENT);
             text(
@@ -1200,6 +1248,8 @@ impl Ui {
                 self.fonts.normal,
             );
 
+        } else {
+            self.paint_browser_page(hdc, lang, hover, pressed);
         }
 
         // ----- выпадающее меню поверх всего -----
@@ -1255,6 +1305,122 @@ impl Ui {
         }
     }
 
+    unsafe fn paint_browser_page(
+        &self,
+        hdc: HDC,
+        lang: Lang,
+        hover: Option<Hit>,
+        pressed: Option<Hit>,
+    ) {
+        fill(hdc, &rc(14, 78, 3, 18), ACCENT);
+        text(
+            hdc,
+            pick(lang, "Браузер", "Browser"),
+            &rc(24, 70, 240, 30),
+            FG,
+            self.fonts.title,
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        text(
+            hdc,
+            pick(
+                lang,
+                "Выберите браузер — откроется инструкция по расширению. Оно научит вкладки уступать звук друг другу и музыке.",
+                "Choose a browser — its extension instructions will open. The extension makes tabs yield audio to each other and to your music.",
+            ),
+            &rc(14, 104, 332, 54),
+            SOFT,
+            self.fonts.small,
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+        text(
+            hdc,
+            pick(lang, "УСТАНОВЛЕННЫЕ БРАУЗЕРЫ", "INSTALLED BROWSERS"),
+            &rc(14, 162, 332, 16),
+            MUTED,
+            self.fonts.small_bold,
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        if self.browsers.is_empty() {
+            fill(hdc, &rc(14, BROWSER_TOP, 332, 54), CARD);
+            frame_rect(hdc, &rc(14, BROWSER_TOP, 332, 54), BORDER);
+            text(
+                hdc,
+                pick(
+                    lang,
+                    "Установленные браузеры не найдены.",
+                    "No installed browsers found.",
+                ),
+                &rc(24, BROWSER_TOP, 312, 54),
+                SOFT,
+                self.fonts.normal,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+        for (index, item) in self.browsers.iter().enumerate() {
+            let top = BROWSER_TOP + index as i32 * BROWSER_ROW_H;
+            let card = rc(14, top, 332, 42);
+            fill(hdc, &card, CARD);
+            frame_rect(hdc, &card, BORDER);
+            let connected = item.is_connected();
+            tiny_dot(hdc, &rc(24, top + 13, 7, 7), if connected { GREEN } else { MUTED });
+            text(
+                hdc,
+                item.label(lang),
+                &rc(38, top + 4, 208, 22),
+                FG,
+                self.fonts.bold,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            text(
+                hdc,
+                if connected {
+                    pick(lang, "Расширение подключено", "Extension connected")
+                } else {
+                    pick(lang, "Расширение не подключено", "Extension not connected")
+                },
+                &rc(38, top + 23, 208, 16),
+                if connected { GREEN } else { MUTED },
+                if connected { self.fonts.small_bold } else { self.fonts.small },
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            let hit = Hit::BrowserOpen(index);
+            let hovered = hover == Some(hit);
+            let press = pressed == Some(hit) && hovered;
+            let bg = if press {
+                ACCENT_PRESSED
+            } else if hovered {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(
+                hdc,
+                &browser_button_rect(index),
+                pick(lang, "Открыть", "Open"),
+                bg,
+                WHITE,
+                self.fonts.small_bold,
+            );
+        }
+        let note_top = (BROWSER_TOP
+            + self.browsers.len() as i32 * BROWSER_ROW_H
+            + 10)
+            .max(500);
+        text(
+            hdc,
+            pick(
+                lang,
+                "После установки расширение само подключится к AutoPause. Пока его нет, обычная пауза музыки продолжает работать — отметьте браузер в списке «Программы».",
+                "After installation the extension connects to AutoPause by itself. Until then, normal music pausing keeps working — tick the browser in the “Programs” list.",
+            ),
+            &rc(14, note_top, 332, 56),
+            MUTED,
+            self.fonts.small,
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+    }
+
     unsafe fn hit(&self, rect: &RECT, x: i32, y: i32) -> bool {
         x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
     }
@@ -1294,8 +1460,22 @@ impl Ui {
             }
             return None;
         }
+        if self.page == Page::Browser {
+            if self.hit(&RECT_BACK, x, y) {
+                return Some(Hit::Back);
+            }
+            for index in 0..self.browsers.len() {
+                if self.hit(&browser_button_rect(index), x, y) {
+                    return Some(Hit::BrowserOpen(index));
+                }
+            }
+            return None;
+        }
         if self.hit(&RECT_SETTINGS, x, y) {
             return Some(Hit::Settings);
+        }
+        if self.hit(&RECT_BROWSER, x, y) {
+            return Some(Hit::Browser);
         }
         if self.hit(&RECT_CHECK, x, y) {
             return Some(Hit::Check);
@@ -1348,6 +1528,9 @@ impl Ui {
         }
         if page == Page::Settings {
             self.cards_scroll = 0;
+        }
+        if page == Page::Browser {
+            self.browsers = browser::detect_browsers();
         }
         self.page = page;
         let values = [self.cfg.poll, self.cfg.pause_delay, self.cfg.resume_delay];
@@ -1475,6 +1658,15 @@ impl Ui {
                 }
             }
             Hit::Settings => self.set_page(Page::Settings),
+            Hit::Browser => self.set_page(Page::Browser),
+            Hit::BrowserOpen(index) => {
+                if let Some(item) = self.browsers.get(index) {
+                    let url = item.help_url(Lang::from_code(&self.cfg.language));
+                    if browser::open_in_browser(item, &url).is_err() {
+                        open_url(self.hwnd, &url);
+                    }
+                }
+            }
             Hit::Back => self.set_page(Page::Main),
             Hit::AppLink => open_url(self.hwnd, APP_REPO_URL),
             Hit::IdeaLink => open_url(self.hwnd, APP_IDEA_URL),
@@ -1609,6 +1801,9 @@ impl Ui {
             return;
         }
         // колесо над строкой задержки меняет значение на 0.1 секунды
+        if self.page == Page::Browser {
+            return;
+        }
         let step = if delta > 0 { 0.1 } else { -0.1 };
         for field in 0..3 {
             let top = STEP_TOP + field as i32 * STEP_PITCH;
@@ -1849,6 +2044,354 @@ unsafe extern "system" fn main_wndproc(
     }
 }
 
+/// Вызывается из потока проверки обновлений: показать окошко «Обновить плеер».
+pub fn notify_update_ready() {
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("AutoPauseTrayWnd"), None) {
+            if !hwnd.0.is_null() {
+                let _ = PostMessageW(hwnd, WM_APP_UPDATE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+/// Закрывает приложение после запуска скачанного updater-процесса.
+pub fn request_quit_for_update() {
+    if let Some(shared) = SHARED.get() {
+        shared.stop.store(true, Ordering::Relaxed);
+    }
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("AutoPauseTrayWnd"), None) {
+            if !hwnd.0.is_null() {
+                let _ = PostMessageW(hwnd, WM_APP_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+const UPDATE_W: i32 = 360;
+const UPDATE_H: i32 = 152;
+const UPDATE_MAIN: RECT = RECT { left: 18, top: 104, right: 226, bottom: 138 };
+const UPDATE_LATER: RECT = RECT { left: 236, top: 104, right: 342, bottom: 138 };
+const UPDATE_CLOSE: RECT = RECT { left: 326, top: 8, right: 350, bottom: 32 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdateHit {
+    Main,
+    Later,
+    Close,
+}
+
+struct UpdateUi {
+    hwnd: HWND,
+    fonts: Fonts,
+    hover: Option<UpdateHit>,
+    pressed: Option<UpdateHit>,
+}
+
+impl Drop for UpdateUi {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(self.fonts.title.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.bold.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.normal.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.small.0));
+            let _ = DeleteObject(HGDIOBJ(self.fonts.small_bold.0));
+        }
+    }
+}
+
+impl UpdateUi {
+    unsafe fn new(hwnd: HWND) -> Self {
+        Self {
+            hwnd,
+            fonts: Fonts {
+                title: make_font(-16, 700),
+                bold: make_font(-14, 700),
+                normal: make_font(-13, 400),
+                small: make_font(-12, 400),
+                small_bold: make_font(-12, 700),
+            },
+            hover: None,
+            pressed: None,
+        }
+    }
+
+    unsafe fn hit_at(&self, x: i32, y: i32) -> Option<UpdateHit> {
+        let snap = update::snapshot();
+        if snap.phase == update::Phase::Downloading {
+            return None;
+        }
+        for (hit, rect) in [
+            (UpdateHit::Main, UPDATE_MAIN),
+            (UpdateHit::Later, UPDATE_LATER),
+            (UpdateHit::Close, UPDATE_CLOSE),
+        ] {
+            if x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    unsafe fn on_paint(&mut self) {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(self.hwnd, &mut ps);
+        let lang = SHARED
+            .get()
+            .map(|s| Lang::from_code(&s.config.lock().unwrap().language))
+            .unwrap_or(Lang::Ru);
+        let snap = update::snapshot();
+        fill(hdc, &rc(0, 0, UPDATE_W, UPDATE_H), BG);
+        frame_rect(hdc, &rc(0, 0, UPDATE_W, UPDATE_H), BORDER);
+        fill(hdc, &rc(16, 14, 3, 20), ACCENT);
+        text(
+            hdc,
+            pick(lang, "Доступно обновление", "Update available"),
+            &rc(26, 8, 290, 32),
+            FG,
+            self.fonts.title,
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        let latest = snap.latest.clone().unwrap_or_default();
+        let subtitle = match snap.phase {
+            update::Phase::Downloading => pick(
+                lang,
+                "Скачиваю обновление… Приложение закроется и откроется уже с новой версией.",
+                "Downloading the update… The app will close and reopen with the new version.",
+            )
+            .to_string(),
+            update::Phase::Error => format!(
+                "{}: {}",
+                pick(lang, "Не удалось обновить", "Update failed"),
+                snap.error.clone().unwrap_or_default()
+            ),
+            _ => format!(
+                "{} {} {}",
+                pick(lang, "Вышла версия", "Version"),
+                latest,
+                pick(
+                    lang,
+                    &format!("(у вас {}). Установится за несколько секунд.", APP_VERSION),
+                    &format!("is available (you have {}). It takes a few seconds.", APP_VERSION),
+                )
+            ),
+        };
+        text(
+            hdc,
+            &subtitle,
+            &rc(26, 46, 316, 50),
+            if snap.phase == update::Phase::Error { ACCENT } else { SOFT },
+            self.fonts.normal,
+            DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        if snap.phase == update::Phase::Downloading {
+            button(
+                hdc,
+                &UPDATE_MAIN,
+                pick(lang, "Загрузка…", "Downloading…"),
+                INPUT,
+                MUTED,
+                self.fonts.bold,
+            );
+        } else {
+            let main_label = if snap.phase == update::Phase::Error {
+                pick(lang, "Повторить", "Retry")
+            } else {
+                pick(lang, "Обновить плеер", "Update player")
+            };
+            let main_hover = self.hover == Some(UpdateHit::Main);
+            let main_press = self.pressed == Some(UpdateHit::Main) && main_hover;
+            let main_bg = if main_press {
+                ACCENT_PRESSED
+            } else if main_hover {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(hdc, &UPDATE_MAIN, main_label, main_bg, WHITE, self.fonts.bold);
+            let later_hover = self.hover == Some(UpdateHit::Later);
+            let later_press = self.pressed == Some(UpdateHit::Later) && later_hover;
+            let later_bg = if later_press {
+                PRESSED_BG
+            } else if later_hover {
+                HOVER
+            } else {
+                INPUT
+            };
+            button(
+                hdc,
+                &UPDATE_LATER,
+                pick(lang, "Позже", "Later"),
+                later_bg,
+                if later_hover { WHITE } else { FG },
+                self.fonts.normal,
+            );
+            let close_hover = self.hover == Some(UpdateHit::Close);
+            if close_hover {
+                round_rect(hdc, &UPDATE_CLOSE, HOVER, 5);
+            }
+            text(
+                hdc,
+                "×",
+                &UPDATE_CLOSE,
+                if close_hover { WHITE } else { MUTED },
+                self.fonts.bold,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+        let _ = EndPaint(self.hwnd, &ps);
+    }
+}
+
+unsafe extern "system" fn update_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = lparam.0 as *const CREATESTRUCTW;
+        let ptr = (*create).lpCreateParams;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut UpdateUi;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ui = &mut *ptr;
+    match msg {
+        WM_CREATE => {
+            SetTimer(hwnd, 101, 200, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == 101 => {
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            ui.on_paint();
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let hit = ui.hit_at(x, y);
+            if hit != ui.hover {
+                ui.hover = hit;
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            ui.pressed = ui.hit_at(x, y);
+            ui.hover = ui.pressed;
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let pressed = ui.pressed.take();
+            let hit = ui.hit_at(x, y);
+            if pressed.is_some() && pressed == hit {
+                match hit {
+                    Some(UpdateHit::Main) => update::start_download(),
+                    Some(UpdateHit::Later) | Some(UpdateHit::Close) => {
+                        update::dismiss();
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    }
+                    None => {}
+                }
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
+            if update::snapshot().phase != update::Phase::Downloading {
+                update::dismiss();
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            if update::snapshot().phase != update::Phase::Downloading {
+                update::dismiss();
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let _ = KillTimer(hwnd, 101);
+            UPDATE_HWND.store(0, Ordering::Relaxed);
+            let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            drop(Box::from_raw(ptr));
+            result
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn show_update_window() {
+    let snap = update::snapshot();
+    if snap.latest.is_none() || snap.dismissed {
+        return;
+    }
+    let existing = UPDATE_HWND.load(Ordering::Relaxed);
+    if existing != 0 {
+        let hwnd = HWND(existing as *mut core::ffi::c_void);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        let _ = InvalidateRect(hwnd, None, false);
+        return;
+    }
+    let module = GetModuleHandleW(None).unwrap_or_default();
+    let instance = HINSTANCE(module.0);
+    let screen_w = GetSystemMetrics(SM_CXSCREEN);
+    let screen_h = GetSystemMetrics(SM_CYSCREEN);
+    let x = (screen_w - UPDATE_W) / 2;
+    let y = (screen_h - UPDATE_H) / 2;
+    let hwnd = HWND(std::ptr::null_mut());
+    let ui = Box::into_raw(Box::new(UpdateUi::new(hwnd)));
+    match CreateWindowExW(
+        WS_EX_TOPMOST,
+        w!("AutoPauseUpdateWnd"),
+        w!("AutoPause update"),
+        WS_POPUP | WS_BORDER,
+        x,
+        y,
+        UPDATE_W,
+        UPDATE_H,
+        HWND(std::ptr::null_mut()),
+        HMENU(std::ptr::null_mut()),
+        instance,
+        Some(ui as *const core::ffi::c_void),
+    ) {
+        Ok(hwnd) => {
+            (*ui).hwnd = hwnd;
+            UPDATE_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = UpdateWindow(hwnd);
+        }
+        Err(_) => {
+            let _ = Box::from_raw(ui);
+        }
+    }
+}
+
 unsafe fn open_window() {
     let Some(shared) = SHARED.get() else {
         return;
@@ -2005,6 +2548,16 @@ unsafe extern "system" fn tray_wndproc(
             open_window();
             LRESULT(0)
         }
+        WM_APP_UPDATE => {
+            if !update::snapshot().dismissed {
+                show_update_window();
+            }
+            LRESULT(0)
+        }
+        WM_APP_QUIT => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
         WM_CLOSE => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -2080,6 +2633,20 @@ pub fn run(shared: Arc<Shared>, show_window: bool) -> i32 {
         };
         RegisterClassW(&main_class);
 
+        let update_class = WNDCLASSW {
+            style: WNDCLASS_STYLES(0),
+            lpfnWndProc: Some(update_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: window_icon,
+            hCursor: cursor,
+            hbrBackground: HBRUSH(std::ptr::null_mut()),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: w!("AutoPauseUpdateWnd"),
+        };
+        RegisterClassW(&update_class);
+
         let tray = match CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("AutoPauseTrayWnd"),
@@ -2103,6 +2670,8 @@ pub fn run(shared: Arc<Shared>, show_window: bool) -> i32 {
 
         let worker_shared = shared.clone();
         let worker = std::thread::spawn(move || crate::worker::run(worker_shared));
+        crate::browser::start();
+        crate::update::start_background_check();
 
         if show_window {
             open_window();
