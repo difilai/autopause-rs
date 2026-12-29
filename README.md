@@ -14,7 +14,7 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 - Pauses and resumes the selected music player. Music is paused only when the player is actually playing, and resumed after the monitored apps go quiet.
 - 14 supported players — see [Players](#players) below.
 - **Browser tab audio focus:** a newly sounding tab pauses the previous one (YouTube → TikTok → back to YouTube → music). Requires the [browser extension](browser-extension/README.md).
-- **A "Browser" page** (globe icon in the header): detects installed browsers and opens the extension instructions in the browser you choose, even if another one is set as default.
+- **Browser audio focus** — a card in settings (gear icon): detects installed browsers and opens the extension instructions in the browser you choose, even if another one is set as default.
 - **Fast updates:** when a new release is published, a small "Update player" window offers a one-click update — download, close, replace the exe and reopen the new version.
 - For Windows media apps you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
 - Interface languages: Russian and English — switch with the RU / EN buttons in the footer of the Players page.
@@ -49,7 +49,9 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 
 The `browser-extension` extension makes tabs yield audio to each other: YouTube plays → TikTok starts → YouTube is paused; TikTok goes quiet → YouTube resumes; YouTube ends → music resumes. The extension keeps the tab stack itself and tells AutoPause only the result: "a browser tab is sounding" or "silence". The link is local (`127.0.0.1:48711`) and only works while AutoPause is running.
 
-To install, open the "Browser" page in AutoPause (globe icon), click "Open" next to a browser and follow the instructions on the page. Until the extension is published in stores it is loaded manually (developer mode; temporary add-on in Firefox). Chromium and Firefox packages live in `browser-extension/`.
+To install, open AutoPause settings (gear icon) → the "Browser audio focus" card → "Open" next to a browser and follow the instructions on the page (RU / EN switch; English by default). The page also has a download button for the extension archive. Until the extension is published in stores it is loaded manually (developer mode; temporary add-on in Firefox). Chromium and Firefox packages live in `browser-extension/`.
+
+The primary sound detector is HTML5 `<video>`/`<audio>` in the page. If a tab uses Web Audio, a cross-origin iframe or the content script cannot see the media, the fallback uses `tab.audible` (computed by the browser): the tab still joins the stack, and pausing for it is done by muting the tab. Your own manual pause or mute is respected.
 
 ## Ideas and suggestions
 

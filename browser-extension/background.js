@@ -15,6 +15,11 @@ let browserInfo = detectBrowser();
 let readyPromise = null;
 let lastSend = 0;
 let sendTimer = null;
+// Резервный детектор звука: если content script не видит медиа на странице
+// (Web Audio, чужой iframe, закрытая страница), используем tab.audible от браузера.
+const contentPlaying = new Map();
+const tabAudible = new Map();
+const tabMuted = new Map();
 
 function detectBrowser() {
   const nav = globalThis.navigator || {};
@@ -59,7 +64,12 @@ function init() {
       if (focus.activeId !== null) sendState(true);
     }, 2000);
   })();
-  readyPromise.then(() => sendState(true)).catch(() => {});
+  readyPromise
+    .then(() => {
+      sendState(true);
+      queryExistingTabs();
+    })
+    .catch(() => {});
   return readyPromise;
 }
 
@@ -163,9 +173,25 @@ async function handleMediaMessage(msg, sender) {
   const id = sender && sender.tab && sender.tab.id;
   if (id == null) return { ok: false };
   const info = { title: msg.title || "", url: (sender.tab && sender.tab.url) || msg.url || "" };
-  const commands = focus.onPlaying(id, info, !!msg.playing);
+  contentPlaying.set(id, !!msg.playing);
+  const commands = focus.onPlaying(id, info, effectivePlaying(id));
   await applyCommands(commands);
   return { ok: true };
+}
+
+function effectivePlaying(id) {
+  if (contentPlaying.get(id) === true) return true;
+  const t = focus.tabs.get(id);
+  if (t && (t.state === "suspended" || t.mutedByUs)) return false;
+  if (tabMuted.get(id)) return false;
+  return tabAudible.get(id) === true;
+}
+
+function tabInfo(tab, extra) {
+  return {
+    title: (tab && tab.title) || (extra && extra.title) || "",
+    url: (tab && tab.url) || (extra && extra.url) || "",
+  };
 }
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -207,24 +233,42 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   init().then(() => {
+    const info = tabInfo(tab);
+    if (typeof changeInfo.audible === "boolean") tabAudible.set(tabId, changeInfo.audible);
+    if (changeInfo.mutedInfo && typeof changeInfo.mutedInfo.muted === "boolean") {
+      tabMuted.set(tabId, changeInfo.mutedInfo.muted);
+    }
     if (changeInfo.status === "loading") {
+      contentPlaying.delete(tabId);
+      tabAudible.set(tabId, false);
       const commands = focus.onLoading(tabId);
       applyCommands(commands);
       return;
     }
     if (changeInfo.title || changeInfo.url || changeInfo.status === "complete") {
-      focus.setInfo(tabId, { title: (tab && tab.title) || "", url: (tab && tab.url) || "" });
+      focus.setInfo(tabId, info);
       if (focus.activeId === tabId) scheduleState(true);
     }
     if (changeInfo.mutedInfo && changeInfo.mutedInfo.muted === false) {
       const commands = focus.onUnmutedByUser(tabId);
+      if (commands.length) {
+        applyCommands(commands);
+        return;
+      }
+    }
+    if (typeof changeInfo.audible === "boolean" || changeInfo.mutedInfo) {
+      const commands = focus.onPlaying(tabId, info, effectivePlaying(tabId));
       if (commands.length) applyCommands(commands);
+      else scheduleState(true);
     }
   });
 });
 
 api.tabs.onRemoved.addListener((tabId) => {
   init().then(() => {
+    contentPlaying.delete(tabId);
+    tabAudible.delete(tabId);
+    tabMuted.delete(tabId);
     const commands = focus.onRemoved(tabId);
     applyCommands(commands);
   });
@@ -254,13 +298,21 @@ async function queryExistingTabs() {
     for (const tab of tabs) {
       if (!tab.id) continue;
       focus.setInfo(tab.id, { title: tab.title || "", url: tab.url || "" });
+      tabAudible.set(tab.id, !!tab.audible);
+      if (tab.mutedInfo) tabMuted.set(tab.id, !!tab.mutedInfo.muted);
+      let reported = undefined;
       try {
         const state = await api.tabs.sendMessage(tab.id, { type: "autopause-get-state" });
-        if (state && typeof state.playing === "boolean" && state.playing) {
-          const commands = focus.onPlaying(tab.id, { title: tab.title, url: tab.url }, true);
-          await applyCommands(commands);
-        }
+        if (state && typeof state.playing === "boolean") reported = state.playing;
       } catch (e) {}
+      if (reported === undefined) contentPlaying.delete(tab.id);
+      else contentPlaying.set(tab.id, reported);
+      const commands = focus.onPlaying(
+        tab.id,
+        { title: tab.title || "", url: tab.url || "" },
+        effectivePlaying(tab.id)
+      );
+      if (commands.length) await applyCommands(commands);
     }
   } catch (e) {}
 }

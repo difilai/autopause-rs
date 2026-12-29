@@ -98,10 +98,8 @@ fn rc(left: i32, top: i32, width: i32, height: i32) -> RECT {
     }
 }
 
-// В шапке уживаются «Связь», «Подключить», значок браузера и шестерёнка.
-const RECT_CONNECT: RECT = RECT { left: 184, top: 10, right: 272, bottom: 36 };
-const RECT_CHECK: RECT = RECT { left: 122, top: 10, right: 180, bottom: 36 };
-const RECT_BROWSER: RECT = RECT { left: 276, top: 10, right: 306, bottom: 36 };
+const RECT_CONNECT: RECT = RECT { left: 196, top: 10, right: 300, bottom: 36 };
+const RECT_CHECK: RECT = RECT { left: 126, top: 10, right: 192, bottom: 36 };
 const RECT_PLAYER: RECT = RECT { left: 52, top: 66, right: 212, bottom: 92 };
 const RECT_METHOD: RECT = RECT { left: 52, top: 100, right: 242, bottom: 126 };
 const RECT_ENABLED: RECT = RECT { left: 254, top: 62, right: 346, bottom: 92 };
@@ -530,25 +528,9 @@ unsafe fn gear_icon(hdc: HDC, rect: &RECT, bg: COLORREF, color: COLORREF) {
     let _ = DeleteObject(HGDIOBJ(brush.0));
 }
 
-unsafe fn browser_icon(hdc: HDC, rect: &RECT, color: COLORREF) {
-    let cx = (rect.left + rect.right) / 2;
-    let cy = (rect.top + rect.bottom) / 2;
-    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    let pen = CreatePen(PS_SOLID, 2, color);
-    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-    let _ = Ellipse(hdc, cx - 8, cy - 8, cx + 8, cy + 8);
-    let _ = Ellipse(hdc, cx - 4, cy - 8, cx + 4, cy + 8);
-    let _ = MoveToEx(hdc, cx - 8, cy, None);
-    let _ = LineTo(hdc, cx + 8, cy);
-    let _ = MoveToEx(hdc, cx, cy - 8, None);
-    let _ = LineTo(hdc, cx, cy + 8);
-    SelectObject(hdc, old_pen);
-    SelectObject(hdc, old_brush);
-    let _ = DeleteObject(HGDIOBJ(pen.0));
-}
-
 const BROWSER_TOP: i32 = 184;
 const BROWSER_ROW_H: i32 = 46;
+const SETTINGS_BROWSER_CARD: RECT = RECT { left: 14, top: 440, right: 346, bottom: 490 };
 
 fn browser_button_rect(index: usize) -> RECT {
     rc(250, BROWSER_TOP + index as i32 * BROWSER_ROW_H + 8, 92, 30)
@@ -781,18 +763,6 @@ impl Ui {
                 ACCENT
             };
             button(hdc, &RECT_CONNECT, pick(lang, "Подключить", "Connect"), connect_bg, WHITE, self.fonts.normal);
-            let globe_hot = is_hover(Hit::Browser) || is_press(Hit::Browser);
-            let globe_bg = if is_press(Hit::Browser) {
-                PRESSED_BG
-            } else if is_hover(Hit::Browser) {
-                HOVER
-            } else {
-                BG
-            };
-            if globe_hot {
-                round_rect(hdc, &RECT_BROWSER, globe_bg, 5);
-            }
-            browser_icon(hdc, &RECT_BROWSER, if globe_hot { WHITE } else { MUTED });
             let gear_hot = is_hover(Hit::Settings) || is_press(Hit::Settings);
             let gear_bg = if is_press(Hit::Settings) {
                 PRESSED_BG
@@ -1144,26 +1114,57 @@ impl Ui {
                 fill(hdc, &rc(350, CARD_TOP + pos as i32, 4, thumb as i32), MUTED);
             }
 
-            // ----- о программе -----
+            // ----- аудио-фокус в браузере (вход в страницу «Браузер») -----
+            let browser_hover = is_hover(Hit::Browser);
+            let browser_press = is_press(Hit::Browser);
+            let browser_card_bg = if browser_press {
+                PRESSED_BG
+            } else if browser_hover {
+                HOVER
+            } else {
+                CARD
+            };
+            fill(hdc, &SETTINGS_BROWSER_CARD, browser_card_bg);
+            frame_rect(
+                hdc,
+                &SETTINGS_BROWSER_CARD,
+                if browser_hover { ACCENT } else { BORDER },
+            );
             text(
                 hdc,
-                pick(lang, "О ПРОГРАММЕ", "ABOUT"),
-                &rc(14, 446, 200, 16),
-                MUTED,
-                self.fonts.small_bold,
+                pick(lang, "Аудио-фокус в браузере", "Browser audio focus"),
+                &rc(24, 444, 238, 22),
+                if browser_hover { WHITE } else { FG },
+                self.fonts.bold,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
             text(
                 hdc,
                 pick(
                     lang,
-                    "AutoPause — автопауза музыки, когда звук идёт из других программ.",
-                    "AutoPause pauses your music when other programs make sound.",
+                    "Вкладки уступают звук друг другу и музыке",
+                    "Tabs yield audio to each other and to music",
                 ),
-                &rc(14, 464, 332, 36),
+                &rc(24, 466, 242, 18),
                 SOFT,
                 self.fonts.small,
-                DT_WORDBREAK | DT_NOPREFIX,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            let open_hover = is_hover(Hit::Browser) || is_press(Hit::Browser);
+            let open_bg = if browser_press {
+                ACCENT_PRESSED
+            } else if open_hover {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(
+                hdc,
+                &rc(270, 450, 64, 30),
+                pick(lang, "Открыть", "Open"),
+                open_bg,
+                WHITE,
+                self.fonts.small_bold,
             );
             let version_text = if lang == Lang::En {
                 format!("Version {}", APP_VERSION)
@@ -1458,6 +1459,9 @@ impl Ui {
                     return Some(Hit::Language(language));
                 }
             }
+            if self.hit(&SETTINGS_BROWSER_CARD, x, y) {
+                return Some(Hit::Browser);
+            }
             return None;
         }
         if self.page == Page::Browser {
@@ -1473,9 +1477,6 @@ impl Ui {
         }
         if self.hit(&RECT_SETTINGS, x, y) {
             return Some(Hit::Settings);
-        }
-        if self.hit(&RECT_BROWSER, x, y) {
-            return Some(Hit::Browser);
         }
         if self.hit(&RECT_CHECK, x, y) {
             return Some(Hit::Check);

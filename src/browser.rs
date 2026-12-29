@@ -225,11 +225,17 @@ fn handle_connection(mut stream: TcpStream) -> std::io::Result<()> {
         }
         ("GET", "/extension") => {
             let query = path.split_once('?').map(|x| x.1).unwrap_or("");
-            let browser = query_value(query, "browser").unwrap_or_default();
-            let lang = if query_value(query, "lang").as_deref() == Some("en") {
-                "en"
-            } else {
+            let browser: String = query_value(query, "browser")
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .take(20)
+                .collect();
+            // Если параметр языка не передан — страница на английском.
+            let lang = if query_value(query, "lang").as_deref() == Some("ru") {
                 "ru"
+            } else {
+                "en"
             };
             let html = extension_page(&browser, lang);
             respond(&mut stream, 200, "text/html; charset=utf-8", &html)
@@ -375,7 +381,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) 
 }
 
 fn extension_page(browser: &str, lang: &str) -> String {
-    let ru = lang != "en";
+    let ru = lang == "ru";
     let name = match browser {
         "chrome" => "Google Chrome",
         "msedge" => "Microsoft Edge",
@@ -385,6 +391,12 @@ fn extension_page(browser: &str, lang: &str) -> String {
         "vivaldi" => "Vivaldi",
         "yandex" => "Яндекс Браузер",
         _ => "",
+    };
+    let is_firefox = browser == "firefox";
+    let zip = if is_firefox {
+        "autopause-extension-firefox.zip"
+    } else {
+        "autopause-extension-chromium.zip"
     };
     let title = if ru {
         "AutoPause — подключение браузера"
@@ -398,42 +410,89 @@ fn extension_page(browser: &str, lang: &str) -> String {
     };
     let lead = if ru {
         format!(
-            "Вы открыли эту страницу в <b>{}</b>. Установите расширение — и вкладки этого браузера научатся уступать звук друг другу и музыке: YouTube → TikTok → обратно YouTube → музыка.",
-            if name.is_empty() { "браузере" } else { name }
+            "Эта страница открыта в <b>{}</b>. Расширение добавляет вкладкам аудио-фокус: YouTube → TikTok → обратно YouTube → музыка. Работает со всеми сайтами, где играет обычное видео или аудио.",
+            if name.is_empty() { "вашем браузере" } else { name }
         )
     } else {
         format!(
-            "You opened this page in <b>{} </b>. Install the extension and tabs in this browser will yield audio to each other and to your music: YouTube → TikTok → back to YouTube → music.",
+            "This page was opened in <b>{}</b>. The extension adds audio focus to browser tabs: YouTube → TikTok → back to YouTube → music. It works on every site that plays ordinary HTML5 video or audio.",
             if name.is_empty() { "your browser" } else { name }
         )
     };
-    let steps = if ru {
-        r#"
-<p><b>Пока расширение не опубликовано в магазинах, установка вручную:</b></p>
-<ol>
-<li>Скачайте архив расширения для своего браузера из раздела <a href="https://github.com/difilai/autopause-rs/releases/latest">Releases</a> (<code>autopause-extension-chromium.zip</code> для Chrome, Edge, Brave, Opera, Vivaldi, Яндекс Браузера; <code>autopause-extension-firefox.zip</code> для Firefox) и распакуйте его в папку.</li>
-<li><b>Chrome / Edge / Brave / Opera / Vivaldi / Яндекс:</b> откройте <code>chrome://extensions</code> (в Edge — <code>edge://extensions</code>), включите «Режим разработчика», нажмите «Загрузить распакованное расширение» и выберите папку.</li>
-<li><b>Firefox:</b> откройте <code>about:debugging#/runtime/this-firefox</code>, нажмите «Загрузить временное дополнение» и выберите <code>manifest.json</code> из папки расширения.</li>
-<li>Вернитесь в AutoPause. На этой странице появится зелёная отметка «Подключено».</li>
-</ol>
-<p>Исходники и инструкция: <a href="https://github.com/difilai/autopause-rs/tree/main/browser-extension">github.com/difilai/autopause-rs/browser-extension</a>.</p>
-<p class="muted">Пока расширение не подключено, обычная пауза музыки при звуке браузера продолжает работать как раньше: отметьте браузер в списке «Программы».</p>
-"#
+    let cta = if ru {
+        if is_firefox {
+            "Скачать расширение для Firefox"
+        } else if name.is_empty() {
+            "Скачать расширение"
+        } else {
+            "Скачать расширение для этого браузера"
+        }
+    } else if is_firefox {
+        "Download the Firefox extension"
+    } else if name.is_empty() {
+        "Download the extension"
     } else {
-        r#"
-<p><b>Until the extension is published in stores, install it manually:</b></p>
-<ol>
-<li>Download the extension archive for your browser from <a href="https://github.com/difilai/autopause-rs/releases/latest">Releases</a> (<code>autopause-extension-chromium.zip</code> for Chrome, Edge, Brave, Opera, Vivaldi and Yandex; <code>autopause-extension-firefox.zip</code> for Firefox) and unpack it into a folder.</li>
-<li><b>Chrome / Edge / Brave / Opera / Vivaldi / Yandex:</b> open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>), enable Developer mode, click “Load unpacked” and choose the folder.</li>
-<li><b>Firefox:</b> open <code>about:debugging#/runtime/this-firefox</code>, click “Load Temporary Add-on…” and choose <code>manifest.json</code> in the extension folder.</li>
-<li>Return to AutoPause. The green “Connected” mark will appear on this page.</li>
-</ol>
-<p>Sources and instructions: <a href="https://github.com/difilai/autopause-rs/tree/main/browser-extension">github.com/difilai/autopause-rs/browser-extension</a>.</p>
-<p class="muted">Before the extension is connected, pausing music when the browser makes sound still works as before: tick the browser in the “Programs” list.</p>
-"#
+        "Download the extension for this browser"
+    };
+    let steps = if ru {
+        if is_firefox {
+            format!(
+                r#"<div class="box"><b>Как установить (один раз):</b>
+<ol><li>Нажмите кнопку выше — скачается <code>{zip}</code>. Распакуйте архив в отдельную папку.</li>
+<li>Откройте <code>about:debugging#/runtime/this-firefox</code>, нажмите <b>«Загрузить временное дополнение»</b> и выберите <code>manifest.json</code> из этой папки.</li>
+<li>Вернитесь в AutoPause → «Браузер». Напротив Firefox появится зелёная надпись <b>«Расширение подключено»</b>.</li></ol>
+<p class="muted">Временное дополнение работает до закрытия Firefox; для постоянной установки нужна публикация в addons.mozilla.org.</p></div>"#,
+            )
+        } else {
+            format!(
+                r#"<div class="box"><b>Как установить (один раз):</b>
+<ol><li>Нажмите кнопку выше — скачается <code>{zip}</code>. Распакуйте архив в отдельную папку.</li>
+<li>Откройте страницу расширений: <code>chrome://extensions</code> (в Edge — <code>edge://extensions</code>), включите <b>«Режим разработчика»</b>, нажмите <b>«Загрузить распакованное расширение»</b> и выберите эту папку.</li>
+<li>Вернитесь в AutoPause → «Браузер». Напротив браузера появится зелёная надпись <b>«Расширение подключено»</b>.</li></ol>
+<p class="muted">Если расширение уже установлено и подключено — просто закройте эту вкладку и вернитесь в AutoPause.</p></div>"#,
+            )
+        }
+    } else if is_firefox {
+        format!(
+            r#"<div class="box"><b>How to install (once):</b>
+<ol><li>Click the button above to download <code>{zip}</code>. Unpack it into a folder.</li>
+<li>Open <code>about:debugging#/runtime/this-firefox</code>, click <b>“Load Temporary Add-on…”</b> and choose <code>manifest.json</code> in that folder.</li>
+<li>Return to AutoPause → “Browser”. Firefox will show the green <b>“Extension connected”</b> status.</li></ol>
+<p class="muted">A temporary add-on lives until Firefox closes; permanent installation requires publishing on addons.mozilla.org.</p></div>"#,
+        )
+    } else {
+        format!(
+            r#"<div class="box"><b>How to install (once):</b>
+<ol><li>Click the button above to download <code>{zip}</code>. Unpack it into a folder.</li>
+<li>Open <code>chrome://extensions</code> (in Edge: <code>edge://extensions</code>), enable <b>Developer mode</b>, click <b>“Load unpacked”</b> and choose that folder.</li>
+<li>Return to AutoPause → “Browser”. The browser will show the green <b>“Extension connected”</b> status.</li></ol>
+<p class="muted">If the extension is already installed and connected, just close this tab and return to AutoPause.</p></div>"#,
+        )
+    };
+    let class_ru = if ru { "active" } else { "" };
+    let class_en = if ru { "" } else { "active" };
+    let switch = format!(
+        r#"<div class="lang"><a class="{class_ru}" href="?browser={browser}&amp;lang=ru" title="Русский">RU</a><a class="{class_en}" href="?browser={browser}&amp;lang=en" title="English">EN</a></div>"#
+    );
+    let button = format!(
+        r#"<p class="cta"><a class="btn" href="https://github.com/difilai/autopause-rs/releases/latest/download/{zip}">{cta}</a></p>"#
+    );
+    let foot = if ru {
+        r#"<p class="muted">Связь идёт только по адресу 127.0.0.1:48711, пока запущен AutoPause. Никакие данные не уходят в интернет. Исходники: <a href="https://github.com/difilai/autopause-rs/tree/main/browser-extension">browser-extension</a>.</p>"#
+    } else {
+        r#"<p class="muted">The link goes only to 127.0.0.1:48711 while AutoPause is running. No data leaves your computer. Sources: <a href="https://github.com/difilai/autopause-rs/tree/main/browser-extension">browser-extension</a>.</p>"#
     };
     format!(
-        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>{title}</title><style>body{{font:16px/1.45 'Segoe UI',sans-serif;background:#141212;color:#f1ecec;max-width:760px;margin:40px auto;padding:0 24px}}h1{{color:#84dc3d;font-size:26px}}a{{color:#8a8aff}}code{{background:#252020;padding:2px 5px;border-radius:4px}}.muted{{color:#9f9595;font-size:14px}}li{{margin:8px 0}}</style></head><body><h1>{heading}</h1><p>{lead}</p>{steps}</body></html>"
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>
+body{{font:16px/1.5 "Segoe UI",system-ui,sans-serif;background:#141212;color:#f1ecec;max-width:760px;margin:0 auto;padding:34px 24px 50px}}
+h1{{font-size:28px;margin:32px 0 8px;color:#f1ecec}}h3{{margin:24px 0 8px}}
+a{{color:#9fa0ff}}.muted{{color:#9f9595;font-size:14px}}
+code{{background:#252020;padding:2px 6px;border-radius:5px;white-space:nowrap}}
+.lang{{text-align:right;font-size:15px}}.lang a{{margin-left:14px;text-decoration:none;color:#9f9595}}.lang a.active{{color:#84dc3d;font-weight:700}}
+.cta{{margin:26px 0 18px}}.btn{{display:inline-block;background:#84dc3d;color:#151212!important;font-weight:700;font-size:17px;text-decoration:none;padding:13px 22px;border-radius:8px}}
+.btn:hover{{background:#9be75b}}.box{{background:#1b1818;border:1px solid #33302c;border-radius:10px;padding:16px 22px 14px}}
+li{{margin:8px 0}} h1 span{{color:#84dc3d}}
+</style></head><body>{switch}<h1><span>●</span> {heading}</h1><p>{lead}</p>{button}{steps}<hr style="border:0;border-top:1px solid #33302c;margin:24px 0">{foot}</body></html>"#
     )
 }
 
