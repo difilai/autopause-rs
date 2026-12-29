@@ -139,7 +139,8 @@ fn step_down_rect(field: usize) -> RECT {
     )
 }
 
-const CARD_TOP: i32 = 112;
+// На странице настроек сверху карточка аудио-фокуса, ниже — список плееров.
+const CARD_TOP: i32 = 178;
 const CARD_HEIGHT: i32 = 76;
 const CARD_PITCH: i32 = 80;
 const CARDS_VISIBLE: usize = 4;
@@ -530,7 +531,7 @@ unsafe fn gear_icon(hdc: HDC, rect: &RECT, bg: COLORREF, color: COLORREF) {
 
 const BROWSER_TOP: i32 = 184;
 const BROWSER_ROW_H: i32 = 46;
-const SETTINGS_BROWSER_CARD: RECT = RECT { left: 14, top: 440, right: 346, bottom: 490 };
+const SETTINGS_BROWSER_CARD: RECT = RECT { left: 14, top: 104, right: 346, bottom: 154 };
 
 fn browser_button_rect(index: usize) -> RECT {
     rc(250, BROWSER_TOP + index as i32 * BROWSER_ROW_H + 8, 92, 30)
@@ -1038,13 +1039,73 @@ impl Ui {
             fill(hdc, &rc(14, 78, 3, 18), ACCENT);
             text(
                 hdc,
-                pick(lang, "Плееры", "Players"),
+                pick(lang, "Настройки", "Settings"),
                 &rc(24, 70, 220, 30),
                 FG,
                 self.fonts.title,
                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
 
+            // ----- аудио-фокус в браузере (вход в страницу «Браузер») -----
+            let browser_hover = is_hover(Hit::Browser);
+            let browser_press = is_press(Hit::Browser);
+            let browser_card_bg = if browser_press {
+                PRESSED_BG
+            } else if browser_hover {
+                HOVER
+            } else {
+                CARD
+            };
+            fill(hdc, &SETTINGS_BROWSER_CARD, browser_card_bg);
+            frame_rect(
+                hdc,
+                &SETTINGS_BROWSER_CARD,
+                if browser_hover { ACCENT } else { BORDER },
+            );
+            text(
+                hdc,
+                pick(lang, "Аудио-фокус в браузере", "Browser audio focus"),
+                &rc(24, 108, 238, 22),
+                if browser_hover { WHITE } else { FG },
+                self.fonts.bold,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            text(
+                hdc,
+                pick(
+                    lang,
+                    "Вкладки уступают звук друг другу и музыке",
+                    "Tabs yield audio to each other and to music",
+                ),
+                &rc(24, 130, 242, 18),
+                SOFT,
+                self.fonts.small,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            let open_hover = is_hover(Hit::Browser) || is_press(Hit::Browser);
+            let open_bg = if browser_press {
+                ACCENT_PRESSED
+            } else if open_hover {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            };
+            button(
+                hdc,
+                &rc(270, 114, 64, 30),
+                pick(lang, "Открыть", "Open"),
+                open_bg,
+                WHITE,
+                self.fonts.small_bold,
+            );
+            text(
+                hdc,
+                pick(lang, "ПЛЕЕРЫ", "PLAYERS"),
+                &rc(14, 160, 200, 16),
+                MUTED,
+                self.fonts.small_bold,
+                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
             let total_players = catalog::PLAYERS.len();
             let max_scroll = total_players.saturating_sub(CARDS_VISIBLE);
             let first_card = self.cards_scroll.min(max_scroll);
@@ -1114,58 +1175,6 @@ impl Ui {
                 fill(hdc, &rc(350, CARD_TOP + pos as i32, 4, thumb as i32), MUTED);
             }
 
-            // ----- аудио-фокус в браузере (вход в страницу «Браузер») -----
-            let browser_hover = is_hover(Hit::Browser);
-            let browser_press = is_press(Hit::Browser);
-            let browser_card_bg = if browser_press {
-                PRESSED_BG
-            } else if browser_hover {
-                HOVER
-            } else {
-                CARD
-            };
-            fill(hdc, &SETTINGS_BROWSER_CARD, browser_card_bg);
-            frame_rect(
-                hdc,
-                &SETTINGS_BROWSER_CARD,
-                if browser_hover { ACCENT } else { BORDER },
-            );
-            text(
-                hdc,
-                pick(lang, "Аудио-фокус в браузере", "Browser audio focus"),
-                &rc(24, 444, 238, 22),
-                if browser_hover { WHITE } else { FG },
-                self.fonts.bold,
-                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            text(
-                hdc,
-                pick(
-                    lang,
-                    "Вкладки уступают звук друг другу и музыке",
-                    "Tabs yield audio to each other and to music",
-                ),
-                &rc(24, 466, 242, 18),
-                SOFT,
-                self.fonts.small,
-                DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            let open_hover = is_hover(Hit::Browser) || is_press(Hit::Browser);
-            let open_bg = if browser_press {
-                ACCENT_PRESSED
-            } else if open_hover {
-                ACCENT_HOVER
-            } else {
-                ACCENT
-            };
-            button(
-                hdc,
-                &rc(270, 450, 64, 30),
-                pick(lang, "Открыть", "Open"),
-                open_bg,
-                WHITE,
-                self.fonts.small_bold,
-            );
             let version_text = if lang == Lang::En {
                 format!("Version {}", APP_VERSION)
             } else {
@@ -1412,10 +1421,10 @@ impl Ui {
             hdc,
             pick(
                 lang,
-                "После установки расширение само подключится к AutoPause. Пока его нет, обычная пауза музыки продолжает работать — отметьте браузер в списке «Программы».",
-                "After installation the extension connects to AutoPause by itself. Until then, normal music pausing keeps working — tick the browser in the “Programs” list.",
+                "После установки расширение подключится само. Оно нужно, чтобы вкладки уступали звук друг другу. Без него пауза музыки работает по списку «Программы».",
+                "After installation the extension connects by itself. It lets tabs yield audio to each other. Without it, music pausing still works via the “Programs” list.",
             ),
-            &rc(14, note_top, 332, 56),
+            &rc(14, note_top, 332, 62),
             MUTED,
             self.fonts.small,
             DT_WORDBREAK | DT_NOPREFIX,
@@ -1668,7 +1677,13 @@ impl Ui {
                     }
                 }
             }
-            Hit::Back => self.set_page(Page::Main),
+            Hit::Back => {
+                if self.page == Page::Browser {
+                    self.set_page(Page::Settings);
+                } else {
+                    self.set_page(Page::Main);
+                }
+            }
             Hit::AppLink => open_url(self.hwnd, APP_REPO_URL),
             Hit::IdeaLink => open_url(self.hwnd, APP_IDEA_URL),
             Hit::PlayerLink(index) => {

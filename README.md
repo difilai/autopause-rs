@@ -17,12 +17,12 @@ This is the Rust version: one small exe (~600 KB), no Python and no Electron. It
 - **Browser audio focus** — a card in settings (gear icon): detects installed browsers and opens the extension instructions in the browser you choose, even if another one is set as default.
 - **Fast updates:** when a new release is published, a small "Update player" window offers a one-click update — download, close, replace the exe and reopen the new version.
 - For Windows media apps you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
-- Interface languages: Russian and English — switch with the RU / EN buttons in the footer of the Players page.
+- Interface languages: Russian and English — switch with the RU / EN buttons in the footer of the Settings page.
 - The main window has everything at hand: the player picker, pause method, the "Monitoring" toggle, monitored programs, and poll / pause / resume delay fields (arrow buttons ±0.5 s, mouse wheel ±0.1 s), plus autostart.
-- The gear button opens the "Players" reference page: a scrollable card list with phone availability, a link for each player, and an "About" block with a "Suggest an idea" button.
+- The gear button opens the "Settings" page: on top is the "Browser audio focus" card, below it a scrollable list of player cards with descriptions, phone availability and links. At the bottom are "Project on GitHub" and "Suggest an idea".
 - Autostart with Windows, tray icon, single instance, dark interface.
 
-![Players page](docs/screenshot-player.png)
+![Settings page](docs/screenshot-player.png)
 
 ![Browser page](docs/screenshot-browser.png)
 
@@ -57,7 +57,7 @@ The primary sound detector is HTML5 `<video>`/`<audio>` in the page. If a tab us
 
 Have an idea for a feature or a new player? [Submit an idea](https://github.com/difilai/autopause-rs/issues/new?template=idea.yml) — it opens a short issue form. You can write in English or Russian.
 
-All suggestions are public in [Issues](https://github.com/difilai/autopause-rs/issues), where they can be discussed. The same form is available from the "Suggest an idea" ("Предложить идею") button at the bottom of the Players page in the app.
+All suggestions are public in [Issues](https://github.com/difilai/autopause-rs/issues), where they can be discussed. The same form is available from the "Suggest an idea" ("Предложить идею") button at the bottom of the Settings page in the app.
 
 ## Installation
 
