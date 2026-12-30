@@ -174,8 +174,7 @@ async function handleMediaMessage(msg, sender) {
   if (id == null) return { ok: false };
   const info = { title: msg.title || "", url: (sender.tab && sender.tab.url) || msg.url || "" };
   contentPlaying.set(id, !!msg.playing);
-  const commands = focus.onPlaying(id, info, effectivePlaying(id));
-  await applyCommands(commands);
+  await handlePlaying(id, info, effectivePlaying(id));
   return { ok: true };
 }
 
@@ -185,6 +184,84 @@ function effectivePlaying(id) {
   if (t && (t.state === "suspended" || t.mutedByUs)) return false;
   if (tabMuted.get(id)) return false;
   return tabAudible.get(id) === true;
+}
+
+/** Пользователь сам вернул вкладку, только если её окно сейчас в фокусе. */
+async function isUserResumingTab(tabId) {
+  try {
+    const tab = await api.tabs.get(tabId);
+    if (!tab || !tab.active) return false;
+    const win = await api.windows.get(tab.windowId);
+    return !!(win && win.focused);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function muteTabByUs(tabId) {
+  try {
+    await api.tabs.update(tabId, { muted: true });
+    focus.markMutedByUs(tabId, true);
+    await persist();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function unmuteTabByUs(tabId) {
+  try {
+    await api.tabs.update(tabId, { muted: false });
+    const t = focus.tabs.get(tabId);
+    if (t) t.mutedByUs = false;
+    await persist();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Некоторые сайты (например, Twitch) сами возобновляют видео, когда окно
+ * теряет фокус. Такую вкладку нельзя делать главной: иначе она отберёт фокус
+ * у нового YouTube и поставит его на паузу. Поэтому автоматически
+ * возобновившуюся вкладку приглушаем: она остаётся в стеке приостановленной.
+ * Если же пользователь сам переключился в её окно и вернул видео, звук
+ * возвращается.
+ */
+async function handlePlaying(id, info, playing) {
+  const t = focus.tabs.get(id);
+  const wasSuspended = !!(t && t.state === "suspended");
+  let userIntent = true;
+  if (playing && wasSuspended) {
+    userIntent = await isUserResumingTab(id);
+    if (t.mutedByUs) {
+      if (!userIntent) return;
+      const unmuted = await unmuteTabByUs(id);
+      if (!unmuted) return;
+    } else if (!userIntent) {
+      await muteTabByUs(id);
+      scheduleState(true);
+      return;
+    }
+  }
+  const commands = focus.onPlaying(id, info, playing, userIntent);
+  if (commands.length) await applyCommands(commands);
+  else scheduleState(true);
+}
+
+/** Если пользователь сам открыл окно/вкладку с приостановленным звуком — возвращаем его. */
+async function checkFocusedTab(tab) {
+  if (!tab || tab.id == null) return;
+  const t = focus.tabs.get(tab.id);
+  if (!t || t.state !== "suspended") return;
+  let playing = false;
+  try {
+    const state = await api.tabs.sendMessage(tab.id, { type: "autopause-get-state" });
+    playing = !!(state && state.playing);
+  } catch (e) {}
+  if (!playing && !t.mutedByUs) playing = !!tab.audible;
+  if (playing) await handlePlaying(tab.id, tabInfo(tab), true);
 }
 
 function tabInfo(tab, extra) {
@@ -232,7 +309,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  init().then(() => {
+  init().then(async () => {
     const info = tabInfo(tab);
     if (typeof changeInfo.audible === "boolean") tabAudible.set(tabId, changeInfo.audible);
     if (changeInfo.mutedInfo && typeof changeInfo.mutedInfo.muted === "boolean") {
@@ -257,9 +334,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       }
     }
     if (typeof changeInfo.audible === "boolean" || changeInfo.mutedInfo) {
-      const commands = focus.onPlaying(tabId, info, effectivePlaying(tabId));
-      if (commands.length) applyCommands(commands);
-      else scheduleState(true);
+      await handlePlaying(tabId, info, effectivePlaying(tabId));
     }
   });
 });
@@ -271,6 +346,26 @@ api.tabs.onRemoved.addListener((tabId) => {
     tabMuted.delete(tabId);
     const commands = focus.onRemoved(tabId);
     applyCommands(commands);
+  });
+});
+
+api.tabs.onActivated.addListener((activeInfo) => {
+  init().then(async () => {
+    try {
+      const tab = await api.tabs.get(activeInfo.tabId);
+      const win = await api.windows.get(tab.windowId);
+      if (win && win.focused) await checkFocusedTab(tab);
+    } catch (e) {}
+  });
+});
+
+api.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === api.windows.WINDOW_ID_NONE) return;
+  init().then(async () => {
+    try {
+      const tabs = await api.tabs.query({ active: true, windowId });
+      for (const tab of tabs) await checkFocusedTab(tab);
+    } catch (e) {}
   });
 });
 
@@ -307,12 +402,11 @@ async function queryExistingTabs() {
       } catch (e) {}
       if (reported === undefined) contentPlaying.delete(tab.id);
       else contentPlaying.set(tab.id, reported);
-      const commands = focus.onPlaying(
+      await handlePlaying(
         tab.id,
         { title: tab.title || "", url: tab.url || "" },
         effectivePlaying(tab.id)
       );
-      if (commands.length) await applyCommands(commands);
     }
   } catch (e) {}
 }

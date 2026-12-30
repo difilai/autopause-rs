@@ -42,8 +42,12 @@
       return browserName ? title + " — " + browserName : title;
     }
 
-    /** playing=true, когда на вкладке реально играет видео/аудио. */
-    onPlaying(id, info, playing) {
+    /**
+     * playing=true, когда на вкладке реально играет видео/аудио.
+     * userIntent=false — вкладка зазвучала сама, без действия пользователя
+     * (например, сайт возобновил воспроизведение при потере фокуса окном).
+     */
+    onPlaying(id, info, playing, userIntent = true) {
       const t = this.ensure(id, info);
       if (!playing) {
         if (t.state === "suspended") return []; // это наша же пауза — не считаем её «концом»
@@ -63,6 +67,7 @@
 
       // Пользователь сам вернул приостановленную вкладку — уважаем его выбор.
       if (this.suspended.includes(id)) {
+        if (!userIntent) return [];
         this.suspended = this.suspended.filter((x) => x !== id);
       }
       const commands = [];

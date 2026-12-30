@@ -70,4 +70,20 @@ f.onPlaying(2, { title: "B" }, true);
 assert.strictEqual(names(f.onLoading(2)), "resume:1");
 assert.strictEqual(f.activeId, 1);
 
-console.log("focus.test.js: all 7 scenarios passed");
+// 8. Авто-возобновление приостановленной вкладки, когда её окно не в фокусе,
+// не должно делать её главной (Twitch так делает при переключении окон).
+f = new Focus();
+f.onPlaying(1, { title: "Twitch" }, true);
+f.onPlaying(2, { title: "YouTube" }, true);
+assert.strictEqual(names(f.onPlaying(1, { title: "Twitch" }, true, false)), "");
+assert.strictEqual(f.activeId, 2);
+assert.deepStrictEqual(f.suspended, [1]);
+
+// 9. Пользователь сам вернул вкладку в активном окне — переключаемся на неё.
+f = new Focus();
+f.onPlaying(1, { title: "Twitch" }, true);
+f.onPlaying(2, { title: "YouTube" }, true);
+assert.strictEqual(names(f.onPlaying(1, { title: "Twitch" }, true, true)), "pause:2");
+assert.strictEqual(f.activeId, 1);
+
+console.log("focus.test.js: all 9 scenarios passed");
