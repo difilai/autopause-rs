@@ -4,7 +4,7 @@
 
 **AutoPause** is a lightweight Windows utility that pauses your music when another app starts making sound (a browser, a game, a call) and resumes it when things go quiet.
 
-This is the Rust version: one small exe (~600 KB), no Python and no Electron. It uses about 3–4 MB of RAM in the background and barely touches the CPU. The settings format is compatible with the original Python version.
+This is the Rust version: one small exe (~0.8 MB), no Python and no Electron. It uses about 3–4 MB of RAM in the background and barely touches the CPU. The settings format is compatible with the original Python version.
 
 ![Main window](docs/screenshot-main.png)
 
@@ -88,7 +88,7 @@ The result is `target\release\autopause.exe`.
 ## Project structure
 
 - `src/main.rs` — startup, single instance, autostart;
-- `src/ui.rs` — window, main page, Players and Browser pages, update window, tray;
+- `src/ui.rs` — window, main page, Settings and Browser pages, update window, tray;
 - `src/worker.rs` — monitoring loop and pause/resume logic;
 - `src/audio.rs` — Windows audio sessions (WASAPI);
 - `src/smtc.rs` — Windows media controls (SMTC);
