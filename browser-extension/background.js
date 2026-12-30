@@ -255,13 +255,8 @@ async function checkFocusedTab(tab) {
   if (!tab || tab.id == null) return;
   const t = focus.tabs.get(tab.id);
   if (!t || t.state !== "suspended") return;
-  let playing = false;
-  try {
-    const state = await api.tabs.sendMessage(tab.id, { type: "autopause-get-state" });
-    playing = !!(state && state.playing);
-  } catch (e) {}
-  if (!playing && !t.mutedByUs) playing = !!tab.audible;
-  if (playing) await handlePlaying(tab.id, tabInfo(tab), true);
+  // Пользователь сам перешёл в это окно или вкладку — возвращаем ей звук.
+  await resumeTab(tab.id);
 }
 
 function tabInfo(tab, extra) {

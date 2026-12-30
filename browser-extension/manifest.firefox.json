@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AutoPause Browser Bridge",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Audio focus for browser tabs: the newest sounding tab pauses the previous one; when tabs are silent, AutoPause resumes your music.",
   "permissions": ["tabs", "storage", "alarms"],
   "host_permissions": ["http://127.0.0.1:48711/*"],
@@ -10,7 +10,13 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://*.twitch.tv/*"],
+      "js": ["twitch-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "action": {
