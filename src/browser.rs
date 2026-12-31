@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,16 @@ pub const EXTENSION_DIR_URL: &str = "https://github.com/difilai/autopause-rs/tre
 const ACTIVE_FRESH: Duration = Duration::from_secs(15);
 /// Для галочки «подключено» в интерфейсе достаточно более редкого пульса.
 const CONNECTED_FRESH: Duration = Duration::from_secs(120);
+/// Настройка «после вкладки сразу возвращать музыку» (без стека вкладок).
+static DIRECT_RESUME: AtomicBool = AtomicBool::new(false);
+
+pub fn set_direct_resume(enabled: bool) {
+    DIRECT_RESUME.store(enabled, Ordering::Relaxed);
+}
+
+pub fn direct_resume() -> bool {
+    DIRECT_RESUME.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BrowserFamily {
@@ -223,6 +234,10 @@ fn handle_connection(mut stream: TcpStream) -> std::io::Result<()> {
             let json = status_json();
             respond(&mut stream, 200, "application/json; charset=utf-8", &json)
         }
+        ("GET", "/v1/settings") => {
+            let json = format!(r#"{{"direct_resume":{}}}"#, direct_resume());
+            respond(&mut stream, 200, "application/json; charset=utf-8", &json)
+        }
         ("GET", "/extension") => {
             let query = path.split_once('?').map(|x| x.1).unwrap_or("");
             let browser: String = query_value(query, "browser")
@@ -344,6 +359,7 @@ pub fn status_json() -> String {
         "connected": browsers,
         "active": active,
         "label": active_label().unwrap_or_default(),
+        "direct_resume": direct_resume(),
     })
     .to_string()
 }

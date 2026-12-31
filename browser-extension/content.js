@@ -262,6 +262,7 @@
       sendResponse({
         ok: true,
         playing: hasActiveMedia(),
+        softPaused: softPaused.size > 0,
         resumable: softPaused.size > 0 || pausedByUs.size > 0,
       });
       return false;

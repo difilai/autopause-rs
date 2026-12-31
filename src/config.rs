@@ -157,6 +157,8 @@ pub struct Config {
     pub poll: f64,
     pub pause_delay: f64,
     pub resume_delay: f64,
+    /// После окончания вкладки сразу возвращать музыку, не возвращая предыдущую вкладку.
+    pub browser_direct_resume: bool,
     pub players: Players,
 }
 
@@ -171,6 +173,7 @@ impl Default for Config {
             poll: default_poll(),
             pause_delay: default_pause_delay(),
             resume_delay: default_resume_delay(),
+            browser_direct_resume: false,
             players: Players::new(),
         }
     }

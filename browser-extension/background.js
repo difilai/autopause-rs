@@ -9,6 +9,7 @@ if (typeof AutoPauseFocus === "undefined" && typeof importScripts === "function"
 
 const api = globalThis.browser || globalThis.chrome;
 const BRIDGE = "http://127.0.0.1:48711/v1/tab-state";
+const SETTINGS = "http://127.0.0.1:48711/v1/settings";
 const focus = new AutoPauseFocus();
 let clientId = null;
 let browserInfo = detectBrowser();
@@ -57,10 +58,12 @@ function init() {
       const saved = await stateStore().get(["ap_focus_state"]);
       if (saved && saved.ap_focus_state) focus.restore(saved.ap_focus_state);
     } catch (e) {}
+    await refreshSettings(false);
     try {
       api.alarms.create("autopause-heartbeat", { periodInMinutes: 0.5 });
     } catch (e) {}
     setInterval(() => {
+      refreshSettings(true);
       if (focus.activeId !== null) sendState(true);
     }, 2000);
   })();
@@ -76,6 +79,19 @@ function init() {
 async function persist() {
   try {
     await stateStore().set({ ap_focus_state: focus.serialize() });
+  } catch (e) {}
+}
+
+async function refreshSettings(announce) {
+  try {
+    const res = await fetch(SETTINGS, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (typeof data.direct_resume !== "boolean") return;
+    if (focus.setDirectResume(data.direct_resume)) {
+      await persist();
+      if (announce) scheduleState(true);
+    }
   } catch (e) {}
 }
 
@@ -188,11 +204,16 @@ function effectivePlaying(id) {
 
 /** Пользователь сам вернул вкладку, только если её окно сейчас в фокусе. */
 async function isUserResumingTab(tabId) {
+  // Припаркованные вкладки не возвращаются стеком автоматически. Если такая
+  // вкладка зазвучала, это ручной запуск пользователем.
+  if (focus.parked.includes(tabId)) return true;
   try {
     const tab = await api.tabs.get(tabId);
     if (!tab || !tab.active) return false;
     const win = await api.windows.get(tab.windowId);
-    return !!(win && win.focused);
+    if (win && win.focused) return true;
+    const last = await api.windows.getLastFocused();
+    return !!(last && last.id === tab.windowId);
   } catch (e) {
     return false;
   }
@@ -255,7 +276,15 @@ async function checkFocusedTab(tab) {
   if (!tab || tab.id == null) return;
   const t = focus.tabs.get(tab.id);
   if (!t || t.state !== "suspended") return;
-  // Пользователь сам перешёл в это окно или вкладку — возвращаем ей звук.
+  let softPaused = false;
+  try {
+    const state = await api.tabs.sendMessage(tab.id, { type: "autopause-get-state" });
+    softPaused = !!(state && state.softPaused);
+  } catch (e) {}
+  // Обычную паузу не снимаем при простом фокусе: пользователь сам нажмёт play,
+  // иначе его клик может сразу поставить видео обратно на паузу. Мягкую паузу
+  // (Twitch) и запасное приглушение возвращаем сразу.
+  if (!softPaused && !t.mutedByUs) return;
   await resumeTab(tab.id);
 }
 

@@ -86,4 +86,59 @@ f.onPlaying(2, { title: "YouTube" }, true);
 assert.strictEqual(names(f.onPlaying(1, { title: "Twitch" }, true, true)), "pause:2");
 assert.strictEqual(f.activeId, 1);
 
-console.log("focus.test.js: all 9 scenarios passed");
+// 10. Режим «после вкладки сразу музыка»: YouTube паркуется, после TikTok музыка.
+f = new Focus();
+f.setDirectResume(true);
+f.onPlaying(1, { title: "YouTube" }, true);
+f.onPlaying(2, { title: "TikTok" }, true);
+assert.deepStrictEqual(f.suspended, []);
+assert.deepStrictEqual(f.parked, [1]);
+assert.strictEqual(names(f.onPlaying(2, { title: "TikTok" }, false)), "");
+assert.strictEqual(f.activeId, null);
+assert.strictEqual(f.tabs.get(1).state, "suspended");
+assert.deepStrictEqual(f.parked, [1]);
+
+// 11. Припаркованную вкладку можно вернуть вручную.
+f = new Focus();
+f.setDirectResume(true);
+f.onPlaying(1, { title: "YouTube" }, true);
+f.onPlaying(2, { title: "TikTok" }, true);
+f.onPlaying(2, { title: "TikTok" }, false);
+assert.strictEqual(names(f.onPlaying(1, { title: "YouTube" }, true, true)), "");
+assert.strictEqual(f.activeId, 1);
+assert.deepStrictEqual(f.parked, []);
+
+// 12. Выключение режима возвращает обычный стек для текущей активной вкладки.
+f = new Focus();
+f.setDirectResume(true);
+f.onPlaying(1, { title: "YouTube" }, true);
+f.onPlaying(2, { title: "TikTok" }, true);
+assert.strictEqual(f.setDirectResume(false), true);
+assert.deepStrictEqual(f.parked, []);
+assert.deepStrictEqual(f.suspended, [1]);
+assert.strictEqual(names(f.onPlaying(2, { title: "TikTok" }, false)), "resume:1");
+assert.strictEqual(f.activeId, 1);
+
+// 13. Включение режима убирает старый стек из автоматического возврата.
+f = new Focus();
+f.onPlaying(1, { title: "YouTube" }, true);
+f.onPlaying(2, { title: "TikTok" }, true);
+assert.strictEqual(f.setDirectResume(true), true);
+assert.deepStrictEqual(f.suspended, []);
+assert.deepStrictEqual(f.parked, [1]);
+assert.strictEqual(names(f.onPlaying(2, { title: "TikTok" }, false)), "");
+assert.strictEqual(f.activeId, null);
+
+// 14. Припаркованные вкладки переживают перезапуск фоновой части.
+f = new Focus();
+f.setDirectResume(true);
+f.onPlaying(1, { title: "YouTube" }, true);
+f.onPlaying(2, { title: "TikTok" }, true);
+const h = new Focus();
+h.restore(f.serialize());
+assert.strictEqual(h.directResume, true);
+assert.strictEqual(h.activeId, 2);
+assert.deepStrictEqual(h.parked, [1]);
+assert.strictEqual(h.tabs.get(1).state, "suspended");
+
+console.log("focus.test.js: all 14 scenarios passed");

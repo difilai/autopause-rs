@@ -444,6 +444,7 @@ enum Hit {
     Step(usize, bool),
     Browser,
     BrowserOpen(usize),
+    DirectResume,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -535,6 +536,11 @@ const SETTINGS_BROWSER_CARD: RECT = RECT { left: 14, top: 104, right: 346, botto
 
 fn browser_button_rect(index: usize) -> RECT {
     rc(250, BROWSER_TOP + index as i32 * BROWSER_ROW_H + 8, 92, 30)
+}
+
+fn direct_resume_rect(browser_count: usize) -> RECT {
+    let top = (BROWSER_TOP + browser_count as i32 * BROWSER_ROW_H + 18).max(338);
+    rc(14, top, 332, 64)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1413,10 +1419,35 @@ impl Ui {
                 self.fonts.small_bold,
             );
         }
-        let note_top = (BROWSER_TOP
-            + self.browsers.len() as i32 * BROWSER_ROW_H
-            + 10)
-            .max(500);
+        let toggle = direct_resume_rect(self.browsers.len());
+        fill(hdc, &rc(toggle.left, toggle.top - 10, 332, 1), BORDER);
+        checkbox(
+            hdc,
+            rc(toggle.left, toggle.top + 2, 14, 14),
+            self.cfg.browser_direct_resume,
+            &rc(toggle.left + 18, toggle.top - 2, 302, 24),
+            pick(
+                lang,
+                "После вкладки сразу музыка",
+                "Music after a tab ends",
+            ),
+            &self.fonts,
+            hover == Some(Hit::DirectResume),
+            pressed == Some(Hit::DirectResume),
+        );
+        text(
+            hdc,
+            pick(
+                lang,
+                "Не возвращаться к прошлой вкладке: TikTok закончился — включается музыка.",
+                "Don't return to the previous tab: when TikTok ends, music starts again.",
+            ),
+            &rc(toggle.left + 18, toggle.top + 26, 302, 36),
+            MUTED,
+            self.fonts.small,
+            DT_WORDBREAK | DT_NOPREFIX,
+        );
+        let note_top = (toggle.top + 70).max(500);
         text(
             hdc,
             pick(
@@ -1481,6 +1512,9 @@ impl Ui {
                 if self.hit(&browser_button_rect(index), x, y) {
                     return Some(Hit::BrowserOpen(index));
                 }
+            }
+            if self.hit(&direct_resume_rect(self.browsers.len()), x, y) {
+                return Some(Hit::DirectResume);
             }
             return None;
         }
@@ -1669,6 +1703,13 @@ impl Ui {
             }
             Hit::Settings => self.set_page(Page::Settings),
             Hit::Browser => self.set_page(Page::Browser),
+            Hit::DirectResume => {
+                let mut cfg = self.shared.config.lock().unwrap();
+                cfg.browser_direct_resume = !cfg.browser_direct_resume;
+                browser::set_direct_resume(cfg.browser_direct_resume);
+                let _ = config::save(&cfg);
+                self.cfg = cfg.clone();
+            }
             Hit::BrowserOpen(index) => {
                 if let Some(item) = self.browsers.get(index) {
                     let url = item.help_url(Lang::from_code(&self.cfg.language));

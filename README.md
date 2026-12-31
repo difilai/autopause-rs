@@ -14,6 +14,7 @@ This is the Rust version: one small exe (~0.8 MB), no Python and no Electron. It
 - Pauses and resumes the selected music player. Music is paused only when the player is actually playing, and resumed after the monitored apps go quiet.
 - 14 supported players — see [Players](#players) below.
 - **Browser tab audio focus:** a newly sounding tab pauses the previous one (YouTube → TikTok → back to YouTube → music). Requires the [browser extension](browser-extension/README.md).
+- **"Music after a tab ends" toggle** on the Browser page: when enabled, music resumes immediately after the active tab ends, and previous tabs stay paused. Off by default.
 - **Browser audio focus** — a card in settings (gear icon): detects installed browsers and opens the extension instructions in the browser you choose, even if another one is set as default.
 - **Fast updates:** when a new release is published, a small "Update player" window offers a one-click update — download, close, replace the exe and reopen the new version.
 - For Windows media apps you can choose how to pause: Windows media keys (SMTC) or muting the player's audio.
@@ -48,6 +49,8 @@ This is the Rust version: one small exe (~0.8 MB), no Python and no Electron. It
 ## Browser integration
 
 The `browser-extension` extension makes tabs yield audio to each other: YouTube plays → TikTok starts → YouTube is paused; TikTok goes quiet → YouTube resumes; YouTube ends → music resumes. The extension keeps the tab stack itself and tells AutoPause only the result: "a browser tab is sounding" or "silence". The link is local (`127.0.0.1:48711`) and only works while AutoPause is running.
+
+By default, when TikTok ends, YouTube resumes. The Browser page has a **"Music after a tab ends"** toggle (off by default): when enabled, ending the active tab resumes music immediately and parks previous tabs instead of returning to them.
 
 To install, open AutoPause settings (gear icon) → the "Browser audio focus" card → "Open" next to a browser and follow the instructions on the page (RU / EN switch; English by default). The page also has a download button for the extension archive. Until the extension is published in stores it is loaded manually (developer mode; temporary add-on in Firefox). Chromium and Firefox packages live in `browser-extension/`.
 

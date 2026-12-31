@@ -11,7 +11,32 @@
     constructor() {
       this.activeId = null;
       this.suspended = [];
+      this.parked = [];
+      this.directResume = false;
       this.tabs = new Map();
+    }
+
+    /**
+     * directResume=true: после окончания активной вкладки не возвращать
+     * предыдущую, а сразу освобождать браузер для музыки. Приостановленные
+     * вкладки остаются припаркованными и возвращаются только вручную.
+     */
+    setDirectResume(enabled) {
+      const next = !!enabled;
+      if (next === this.directResume) return false;
+      this.directResume = next;
+      if (next) {
+        for (const id of this.suspended) {
+          if (!this.parked.includes(id)) this.parked.push(id);
+        }
+        this.suspended = [];
+      } else if (this.activeId !== null) {
+        for (const id of this.parked) {
+          if (!this.suspended.includes(id)) this.suspended.push(id);
+        }
+        this.parked = [];
+      }
+      return true;
     }
 
     ensure(id, info) {
@@ -65,17 +90,21 @@
       }
       if (t.mutedByUs) return []; // просто продолжилось приглушённое нами — не трогаем
 
-      // Пользователь сам вернул приостановленную вкладку — уважаем его выбор.
-      if (this.suspended.includes(id)) {
+      // Пользователь сам вернул приостановленную или припаркованную вкладку.
+      if (this.suspended.includes(id) || this.parked.includes(id)) {
         if (!userIntent) return [];
         this.suspended = this.suspended.filter((x) => x !== id);
+        this.parked = this.parked.filter((x) => x !== id);
       }
       const commands = [];
       if (this.activeId !== null) {
         const prev = this.ensure(this.activeId, null);
         if (prev.id !== id) {
           prev.state = "suspended";
-          this.suspended.push(prev.id);
+          this.suspended = this.suspended.filter((x) => x !== prev.id);
+          this.parked = this.parked.filter((x) => x !== prev.id);
+          if (this.directResume) this.parked.push(prev.id);
+          else this.suspended.push(prev.id);
           commands.push({ cmd: "pause", tabId: prev.id });
         }
       }
@@ -85,6 +114,10 @@
     }
 
     restoreNext() {
+      if (this.directResume) {
+        this.activeId = null;
+        return [];
+      }
       while (this.suspended.length) {
         const id = this.suspended.pop();
         const t = this.tabs.get(id);
@@ -114,6 +147,7 @@
         return this.restoreNext();
       }
       this.suspended = this.suspended.filter((x) => x !== id);
+      this.parked = this.parked.filter((x) => x !== id);
       return [];
     }
 
@@ -127,6 +161,7 @@
         return this.restoreNext();
       }
       this.suspended = this.suspended.filter((x) => x !== id);
+      this.parked = this.parked.filter((x) => x !== id);
       return [];
     }
 
@@ -148,6 +183,8 @@
       return {
         activeId: this.activeId,
         suspended: this.suspended.slice(),
+        parked: this.parked.slice(),
+        directResume: this.directResume,
         tabs: Array.from(this.tabs.values()).map((t) => ({
           id: t.id,
           title: t.title,
@@ -161,6 +198,8 @@
     restore(data) {
       this.activeId = data && data.activeId != null ? data.activeId : null;
       this.suspended = data && Array.isArray(data.suspended) ? data.suspended.slice() : [];
+      this.parked = data && Array.isArray(data.parked) ? data.parked.slice() : [];
+      this.directResume = !!(data && data.directResume);
       this.tabs = new Map();
       if (data && Array.isArray(data.tabs)) {
         for (const t of data.tabs) {

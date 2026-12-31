@@ -79,6 +79,7 @@ fn main() {
 
     let mut cfg = config::load();
     cfg.validate();
+    browser::set_direct_resume(cfg.browser_direct_resume);
     if cfg.autostart {
         // обновляем путь в автозапуске (например, после обновления программы)
         let _ = autostart::set(true);
